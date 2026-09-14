@@ -1,0 +1,492 @@
+// Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+// MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+//! The live capture — the layer that connects the bus to the tables.
+//!
+//! [`crate::DeltaEngine`] decides what changed and [`crate::mariadb::Writer`]
+//! stores it; this subscribes, filters, batches and beats the session. It is the
+//! only place where the two meet.
+//!
+//! # Why the event loop runs on its own thread
+//!
+//! Writes are batched by size **or by age**, whichever comes first, and age is
+//! the half that matters: without it the last few deltas before a quiet period
+//! sit unwritten indefinitely, and the capture appears to be missing exactly the
+//! change that preceded the silence. `Connection::iter()` blocks until the next
+//! packet, so a loop built on it alone cannot notice that a batch has aged. The
+//! event loop therefore drains into a channel and the capture loop waits on
+//! `recv_timeout`, which wakes for a message *or* for the deadline.
+
+use std::collections::HashMap;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use crate::mariadb::{now_us, DatabaseConfig, Writer};
+use crate::{Delta, DeltaEngine};
+
+/// What `config.ini` says. Never credentials — the orchestrator publishes that
+/// file **retained** to `APK.audio/System/Protocols/sql/config`, so anything in
+/// it is readable by anything that can subscribe to the broker.
+#[derive(Debug, Clone)]
+pub struct CaptureConfig {
+    pub enabled: bool,
+    /// The subscription. A wildcard here does not mean a row per message: an
+    /// unchanged republish costs one hash comparison and no write.
+    pub capture: String,
+    pub capture_ignore: Vec<String>,
+    pub topic_publish: String,
+    pub vendor: String,
+    pub batch_max_rows: usize,
+    pub batch_max_ms: u64,
+    pub heartbeat_ms: u64,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        CaptureConfig {
+            enabled: true,
+            capture: "APK.audio/#".to_string(),
+            capture_ignore: vec![
+                "APK.audio/System/Protocols/sql/#".to_string(),
+                "APK.audio/Gui/Sql/#".to_string(),
+                "$SYS/#".to_string(),
+            ],
+            topic_publish: "APK.audio/System/Protocols/sql/pub".to_string(),
+            vendor: "mariadb".to_string(),
+            batch_max_rows: 500,
+            batch_max_ms: 1000,
+            heartbeat_ms: 5000,
+        }
+    }
+}
+
+impl CaptureConfig {
+    /// Parse `Protocol-sql/config.ini`. Anything absent keeps its default, so a
+    /// truncated or partly-hand-edited file degrades to the shipped behaviour
+    /// rather than to a capture that silently records nothing.
+    pub fn from_ini(path: &std::path::Path) -> CaptureConfig {
+        let mut cfg = CaptureConfig::default();
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(_) => return cfg,
+        };
+        let mut section = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].to_ascii_lowercase();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_string());
+            match (section.as_str(), k.as_str()) {
+                ("sql", "enabled") => cfg.enabled = v.eq_ignore_ascii_case("true"),
+                // `topic_listen` / `topic_ignore`, not `capture` / `capture_ignore`.
+                //
+                // These two keys were always the honest declaration of what this
+                // agent subscribes to -- loaded HERE, used at the `subscribe`
+                // below -- but they were spelled in this crate's private
+                // vocabulary, and the shell reads the bus's. `bus-ledger.js`
+                // lifts `topic_listen` off the retained `<topic>/config` payload
+                // and `bus-street.js` draws it as the far kerb: which agent a
+                // message in flight is aimed at.
+                //
+                // So the far kerb was empty for eighteen agents (PLAN-304.01),
+                // and this crate -- the one crate in the workspace that both
+                // subscribes AND loads its filter from config -- was declaring
+                // it under a name nothing on the far side looked for. Renaming
+                // the KEY is the whole fix: the value, the reader and the
+                // subscribe are unchanged, and the struct fields keep the names
+                // that describe what they do inside the capture.
+                //
+                // This does NOT reopen `a7117150`, which removed `topic_listen`
+                // from 14 crates that declared it while linking no MQTT client.
+                // The workspace Cargo.toml states the rule that sweep left
+                // behind -- declare a key only where a named function loads it,
+                // and name that function beside the key. `from_ini` is that
+                // function, and this is the arm.
+                ("sql", "topic_listen") => cfg.capture = v,
+                ("sql", "topic_ignore") => {
+                    cfg.capture_ignore =
+                        v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+                }
+                ("sql", "topic_publish") => cfg.topic_publish = v,
+                ("database", "vendor") => cfg.vendor = v,
+                ("database", "batch_max_rows") => {
+                    if let Ok(n) = v.parse() {
+                        cfg.batch_max_rows = n
+                    }
+                }
+                ("database", "batch_max_ms") => {
+                    if let Ok(n) = v.parse() {
+                        cfg.batch_max_ms = n
+                    }
+                }
+                ("database", "heartbeat_ms") => {
+                    if let Ok(n) = v.parse() {
+                        cfg.heartbeat_ms = n
+                    }
+                }
+                _ => {}
+            }
+        }
+        cfg
+    }
+
+    fn ignored(&self, topic: &str) -> bool {
+        self.capture_ignore.iter().any(|f| topic_matches(f, topic))
+    }
+}
+
+/// MQTT topic-filter match — `+` for one level, `#` for the rest.
+///
+/// Written here rather than delegated to the broker because `capture_ignore` is
+/// a *local* exclusion applied to a single wildcard subscription. Unsubscribing
+/// the ignored trees at the broker is not the same thing: `APK.audio/#` and an
+/// unsubscribe of a subtree leaves the subtree subscribed, since MQTT has no
+/// negative filter.
+pub fn topic_matches(filter: &str, topic: &str) -> bool {
+    let f: Vec<&str> = filter.split('/').collect();
+    let t: Vec<&str> = topic.split('/').collect();
+    for (i, part) in f.iter().enumerate() {
+        if *part == "#" {
+            // `#` matches the parent level too, so `a/#` matches `a`.
+            return i <= t.len();
+        }
+        if i >= t.len() {
+            return false;
+        }
+        if *part != "+" && *part != t[i] {
+            return false;
+        }
+    }
+    f.len() == t.len()
+}
+
+/// How the capture stopped, for `bus_session.end_reason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndReason {
+    /// A bounded run reached its duration — `--seconds`.
+    DurationElapsed,
+    /// The broker connection ended or errored.
+    BrokerLost,
+    /// The database refused a write.
+    WriteFailed,
+}
+
+impl EndReason {
+    fn slug(self) -> &'static str {
+        match self {
+            EndReason::DurationElapsed => "duration-elapsed",
+            EndReason::BrokerLost => "broker-lost",
+            EndReason::WriteFailed => "write-failed",
+        }
+    }
+}
+
+/// What a run did, so a caller can report it without re-reading the database.
+#[derive(Debug, Clone)]
+pub struct RunReport {
+    pub session_guid: String,
+    pub observed: u64,
+    pub written: u64,
+    pub topics_held: usize,
+    pub end_reason: EndReason,
+}
+
+/// Subscribe, capture, and write until `run_for` elapses — or forever if it is
+/// `None`.
+///
+/// Blocking. Run it on a dedicated thread, the way the orchestrator runs every
+/// other protocol agent.
+pub fn run_capture_agent(
+    cfg: &CaptureConfig,
+    db: &DatabaseConfig,
+    mqtt_host: &str,
+    mqtt_port: u16,
+    bus: &str,
+    run_for: Option<Duration>,
+) -> Result<RunReport, String> {
+    let mut writer = Writer::open(db, "apkaudio-sql", mqtt_host, mqtt_port, bus)
+        .map_err(|e| format!("cannot open the capture session: {e}"))?;
+    let session = writer.session_guid_hex();
+    println!("🗄️  [SQL] session {session} open on {}@{}:{}", db.database, db.host, db.port);
+
+    let mut opts = rumqttc::MqttOptions::new("apkaudio-sql", mqtt_host, mqtt_port);
+    opts.set_keep_alive(Duration::from_secs(20));
+    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
+        opts.set_credentials(username, password);
+    }
+    // The retained tree arrives in one burst the moment the subscription lands,
+    // so the inbound channel must be able to hold a bench's worth of topics
+    // rather than a conversational trickle.
+    opts.set_max_packet_size(1024 * 1024, 1024 * 1024);
+    let (client, mut connection) = rumqttc::Client::new(opts, 1024);
+
+    let (tx, rx) = mpsc::channel::<(String, String, u8, bool)>();
+    let pump = std::thread::spawn(move || {
+        for event in connection.iter() {
+            match event {
+                Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
+                    // Lossy on purpose: a binary payload is still a change, and
+                    // dropping it would make the timeline claim a topic held
+                    // steady while it was in fact moving.
+                    let payload = String::from_utf8_lossy(&p.payload).to_string();
+                    if tx.send((p.topic, payload, p.qos as u8, p.retain)).is_err() {
+                        return; // capture loop is gone
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
+    });
+
+    // QoS 0. A delta capture that applies backpressure to the broker degrades
+    // the bench it exists to observe; missing a message under overload is the
+    // better failure, and `bus_session` records that the window was covered.
+    client
+        .subscribe(&cfg.capture, rumqttc::QoS::AtMostOnce)
+        .map_err(|e| format!("cannot subscribe to {}: {e}", cfg.capture))?;
+    println!("👂 [SQL] subscribed {} (ignoring {})", cfg.capture, cfg.capture_ignore.join(", "));
+
+    publish_status(&client, cfg, db, &session, true);
+
+    let mut engine = DeltaEngine::new();
+    // Seed from what is already recorded, or the retained tree the broker is
+    // about to replay would be written again as a tree of first sights.
+    match writer.last_seen() {
+        Ok(rows) => {
+            for (topic, value, at_us) in &rows {
+                engine.seed(topic, value, *at_us);
+            }
+            if !rows.is_empty() {
+                println!("🌱 [SQL] seeded {} topics from bus_now — a replay is not a change", rows.len());
+            }
+        }
+        Err(e) => eprintln!("⚠️  [SQL] could not seed from bus_now ({e}) — a retained replay will be recorded as first sight"),
+    }
+    let mut pending: Vec<Delta> = Vec::with_capacity(cfg.batch_max_rows);
+    let mut batch_opened = Instant::now();
+    let mut last_beat = Instant::now();
+    let started = Instant::now();
+    let mut recent: Vec<String> = Vec::new();
+    let mut last_write_at = String::from("—");
+    // Assigned on every path out of the loop below, so there is no default
+    // here: a session must never be closed with a reason nothing chose.
+    let end;
+
+    loop {
+        if let Some(limit) = run_for {
+            if started.elapsed() >= limit {
+                end = EndReason::DurationElapsed;
+                break;
+            }
+        }
+
+        let wait = Duration::from_millis(cfg.batch_max_ms.min(cfg.heartbeat_ms).max(50));
+        match rx.recv_timeout(wait) {
+            Ok((topic, payload, qos, retained)) => {
+                if !cfg.ignored(&topic) {
+                    if let Some(d) = engine.observe(&topic, &payload, now_us(), qos, retained, bus) {
+                        if recent.len() >= 12 {
+                            recent.remove(0);
+                        }
+                        recent.push(format!(
+                            "{} {} → {}",
+                            d.topic,
+                            d.prev_value.clone().unwrap_or_else(|| "—".into()),
+                            truncate(&d.value, 48)
+                        ));
+                        pending.push(d);
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                end = EndReason::BrokerLost;
+                break;
+            }
+        }
+
+        let full = pending.len() >= cfg.batch_max_rows;
+        let stale = !pending.is_empty()
+            && batch_opened.elapsed() >= Duration::from_millis(cfg.batch_max_ms);
+        if full || stale {
+            match writer.flush(&pending) {
+                Ok(n) => {
+                    println!("✍️  [SQL] wrote {n} deltas ({} rows this session)", writer.rows_written());
+                    last_write_at = crate::mariadb::datetime6(now_us());
+                }
+                Err(e) => {
+                    eprintln!("🛑 [SQL] write failed: {e}");
+                    end = EndReason::WriteFailed;
+                    break;
+                }
+            }
+            pending.clear();
+            batch_opened = Instant::now();
+        }
+
+        if last_beat.elapsed() >= Duration::from_millis(cfg.heartbeat_ms) {
+            if let Err(e) = writer.heartbeat() {
+                eprintln!("⚠️  [SQL] heartbeat failed: {e}");
+            }
+            let (observed, written) = engine.counters();
+            publish_capture(
+                &client,
+                cfg,
+                observed,
+                written,
+                engine.topic_count(),
+                pending.len(),
+                &last_write_at,
+                &recent,
+            );
+            last_beat = Instant::now();
+        }
+    }
+
+    // The tail of the batch is written before the session closes. A capture
+    // that dropped it would leave the last change before the shutdown missing —
+    // which is the change most worth having.
+    if !pending.is_empty() {
+        if let Err(e) = writer.flush(&pending) {
+            eprintln!("🛑 [SQL] final flush failed: {e}");
+        }
+    }
+    let (observed, written) = engine.counters();
+    publish_capture(
+        &client, cfg, observed, written, engine.topic_count(), 0, &last_write_at, &recent,
+    );
+    publish_status(&client, cfg, db, &session, false);
+    let _ = writer.close(end.slug());
+    let _ = client.disconnect();
+    drop(rx);
+    let _ = pump.join();
+
+    Ok(RunReport {
+        session_guid: session,
+        observed,
+        written,
+        topics_held: engine.topic_count(),
+        end_reason: end,
+    })
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    let one_line = s.replace(['\n', '\r'], " ");
+    if one_line.chars().count() <= n {
+        one_line
+    } else {
+        format!("{}…", one_line.chars().take(n).collect::<String>())
+    }
+}
+
+/// Retained, because the Protocols window must show the truth when it opens
+/// rather than when the next heartbeat happens to land.
+fn retain(client: &rumqttc::Client, topic: &str, payload: String) {
+    let _ = client.publish(topic, rumqttc::QoS::AtLeastOnce, true, payload.into_bytes());
+}
+
+fn publish_status(
+    client: &rumqttc::Client,
+    cfg: &CaptureConfig,
+    db: &DatabaseConfig,
+    session: &str,
+    connected: bool,
+) {
+    retain(client, "APK.audio/Gui/Sql/Status/Vendor", cfg.vendor.clone());
+    retain(client, "APK.audio/Gui/Sql/Status/Host", db.host.clone());
+    retain(client, "APK.audio/Gui/Sql/Status/Port", db.port.to_string());
+    retain(client, "APK.audio/Gui/Sql/Status/Database", db.database.clone());
+    retain(
+        client,
+        "APK.audio/Gui/Sql/Status/Connected",
+        if connected { "connected".into() } else { String::from("closed") },
+    );
+    retain(client, "APK.audio/Gui/Sql/Status/SessionGuid", session.to_string());
+    retain(client, "APK.audio/Gui/Sql/Status/Enable", cfg.enabled.to_string());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_capture(
+    client: &rumqttc::Client,
+    cfg: &CaptureConfig,
+    observed: u64,
+    written: u64,
+    topics_held: usize,
+    pending: usize,
+    last_write_at: &str,
+    recent: &[String],
+) {
+    retain(client, "APK.audio/Gui/Sql/Capture/Observed", observed.to_string());
+    retain(client, "APK.audio/Gui/Sql/Capture/Written", written.to_string());
+    // The ratio is the capture's whole argument for existing, so it is measured
+    // and published rather than asserted in a comment.
+    retain(
+        client,
+        "APK.audio/Gui/Sql/Capture/Suppressed",
+        observed.saturating_sub(written).to_string(),
+    );
+    retain(client, "APK.audio/Gui/Sql/Capture/TopicsHeld", topics_held.to_string());
+    retain(client, "APK.audio/Gui/Sql/Capture/PendingBatch", pending.to_string());
+    retain(client, "APK.audio/Gui/Sql/Capture/LastWriteAt", last_write_at.to_string());
+    retain(client, "APK.audio/Gui/Sql/Capture/Recent", recent.join("\n"));
+
+    let mut summary = HashMap::new();
+    summary.insert("observed", serde_json::json!(observed));
+    summary.insert("written", serde_json::json!(written));
+    summary.insert("suppressed", serde_json::json!(observed.saturating_sub(written)));
+    summary.insert("topics_held", serde_json::json!(topics_held));
+    summary.insert("pending", serde_json::json!(pending));
+    summary.insert("last_write_at", serde_json::json!(last_write_at));
+    if let Ok(json) = serde_json::to_string(&summary) {
+        retain(client, &cfg.topic_publish, json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_wildcard_matches_the_subtree_and_its_root() {
+        assert!(topic_matches("APK.audio/#", "APK.audio/System/Protocols/ptp/offset_ns"));
+        assert!(topic_matches("APK.audio/#", "APK.audio"));
+        assert!(!topic_matches("APK.audio/#", "Other/System"));
+    }
+
+    #[test]
+    fn plus_matches_exactly_one_level() {
+        assert!(topic_matches("APK.audio/+/Protocols", "APK.audio/System/Protocols"));
+        assert!(!topic_matches("APK.audio/+/Protocols", "APK.audio/System/Deep/Protocols"));
+        assert!(!topic_matches("APK.audio/+", "APK.audio"));
+    }
+
+    #[test]
+    fn the_capture_never_records_its_own_status() {
+        // The failure this prevents: a listener that records its own heartbeat
+        // records a change every beat, forever, and becomes the loudest thing
+        // in its own timeline.
+        let cfg = CaptureConfig::default();
+        assert!(cfg.ignored("APK.audio/System/Protocols/sql/pub"));
+        assert!(cfg.ignored("APK.audio/Gui/Sql/Capture/Observed"));
+        assert!(cfg.ignored("$SYS/broker/uptime"));
+        assert!(!cfg.ignored("APK.audio/System/Protocols/ptp/offset_ns"));
+    }
+
+    #[test]
+    fn a_truncated_ini_degrades_to_the_shipped_defaults() {
+        let dir = std::env::temp_dir().join("apkaudio-sql-ini-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.ini");
+        std::fs::write(&p, "[sql]\ntopic_listen = APK.audio/System/#\n").unwrap();
+        let cfg = CaptureConfig::from_ini(&p);
+        assert_eq!(cfg.capture, "APK.audio/System/#");
+        assert_eq!(cfg.batch_max_rows, 500, "absent keys keep their default");
+        assert_eq!(cfg.heartbeat_ms, 5000);
+    }
+}
