@@ -136,9 +136,24 @@ impl CaptureConfig {
     }
 
     fn ignored(&self, topic: &str) -> bool {
-        self.capture_ignore.iter().any(|f| topic_matches(f, topic))
+        NEVER_RECORDED.iter().any(|f| topic_matches(f, topic))
+            || self.capture_ignore.iter().any(|f| topic_matches(f, topic))
     }
 }
+
+/// Topics that are NEVER written to SQL, whatever `topic_ignore` says.
+///
+/// `APK.audio/Gui/Live` is the bus's EPHEMERAL root: `mixer-live-bus.js` puts
+/// the desk's meters there at 20 Hz, non-retained, precisely because a reading
+/// is true for one frame and is not a setting. Recorded, it was 75% of the
+/// timeline — 175 rows/s, ~15 M rows a day of `Meter -5.9 → -9.3` — and every
+/// replica of the database would carry it three times.
+///
+/// A CONSTANT, NOT AN INI DEFAULT. `topic_ignore` REPLACES the defaults when it
+/// is present, so a hand-edited ini that drops a line would quietly start
+/// recording meters again. Meters go on the bus live; they never go in the
+/// database, and that is decided here.
+pub const NEVER_RECORDED: [&str; 1] = ["APK.audio/Gui/Live/#"];
 
 /// MQTT topic-filter match — `+` for one level, `#` for the rest.
 ///
@@ -476,6 +491,34 @@ mod tests {
         assert!(cfg.ignored("APK.audio/Gui/Sql/Capture/Observed"));
         assert!(cfg.ignored("$SYS/broker/uptime"));
         assert!(!cfg.ignored("APK.audio/System/Protocols/ptp/offset_ns"));
+    }
+
+    #[test]
+    fn meters_are_never_recorded_even_when_the_ini_forgets_them() {
+        let dir = std::env::temp_dir().join("apkaudio-sql-ini-meters");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.ini");
+        // An ini whose ignore list says nothing about Gui/Live at all.
+        std::fs::write(&p, "[sql]\ntopic_ignore = $SYS/#\n").unwrap();
+        let cfg = CaptureConfig::from_ini(&p);
+        assert!(cfg.ignored("APK.audio/Gui/Live/Strip/src_hooks/Meter"));
+        assert!(cfg.ignored("APK.audio/Gui/Live/Strip/src_hb-kick/Insert/COMPRESS"));
+        assert!(cfg.ignored("APK.audio/Gui/Live"));
+        // Neighbours of the ephemeral root are still history.
+        assert!(!cfg.ignored("APK.audio/Gui/Mixer/Strip/src_hooks/Fader"));
+        assert!(!cfg.ignored("APK.audio/Gui/Livestock"));
+    }
+
+    #[test]
+    fn the_shipped_ini_ignores_the_komand_monitor_mirror() {
+        // `komand/monitor/in` is a byte copy of every APK.audio/Gui/# publish
+        // (APK:audio:komand/src/mqtt.rs), which this capture already records at
+        // its source topic.
+        let ini = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.ini");
+        let cfg = CaptureConfig::from_ini(&ini);
+        assert!(cfg.ignored("APK.audio/System/Protocols/komand/monitor/in"));
+        assert!(!cfg.ignored("APK.audio/System/Protocols/komand/monitor/out"));
+        assert!(cfg.ignored("APK.audio/System/Protocols/sql/pub"));
     }
 
     #[test]
