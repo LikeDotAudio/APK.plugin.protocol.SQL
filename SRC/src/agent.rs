@@ -204,7 +204,49 @@ fn flush_with_retry(writer: &mut Writer, pending: &[Delta]) -> Result<u64, mysql
 /// is present, so a hand-edited ini that drops a line would quietly start
 /// recording meters again. Meters go on the bus live; they never go in the
 /// database, and that is decided here.
-pub const NEVER_RECORDED: [&str; 1] = ["APK.audio/Gui/Live/#"];
+///
+/// DISCOVERY IS STATUS ONLY (owner's rule, 2026-09-17). What a hunter found —
+/// the per-protocol `Device` trees, a scan's working state, the rendered
+/// Discovered tables — is live bus information and never enters the database.
+/// The one discovery record SQL keeps is the presence status under
+/// `APK.audio/Discovery/#`, and [`status_only`] cuts that down to
+/// [`DISCOVERY_STATUS_KEYS`] before it is stored. Here rather than in the ini
+/// for the meters' reason: an ini that drops a line must not start storing it.
+pub const NEVER_RECORDED: [&str; 4] = [
+    "APK.audio/Gui/Live/#",
+    "APK.audio/System/Protocols/+/Device/#",
+    "APK.audio/System/Protocols/+/Scan/#",
+    "APK.audio/System/Gui/Discovered/#",
+];
+
+/// Where discovery presence lives: `APK.audio/Discovery/{protocol}/{deviceId}`.
+/// Protocol and device are the topic path, so the payload needs neither.
+pub const DISCOVERY_PRESENCE: &str = "APK.audio/Discovery/#";
+
+/// The only fields of a presence document the database keeps. Online is
+/// `lastOnline > lastOffline`, so no `state` is needed; everything else a
+/// document carries (make, model, address, serial, …) is dropped.
+pub const DISCOVERY_STATUS_KEYS: [&str; 3] = ["lastOnline", "lastOffline", "lastDiscovered"];
+
+/// A presence payload reduced to [`DISCOVERY_STATUS_KEYS`].
+/// Any other topic, or a payload that is not a JSON object, is returned as is.
+/// An object with none of the keys stores as `{}` — never as the identity it
+/// arrived with.
+pub fn status_only(topic: &str, payload: String) -> String {
+    if !topic_matches(DISCOVERY_PRESENCE, topic) {
+        return payload;
+    }
+    let Ok(serde_json::Value::Object(doc)) = serde_json::from_str::<serde_json::Value>(&payload) else {
+        return payload;
+    };
+    let mut kept = serde_json::Map::new();
+    for k in DISCOVERY_STATUS_KEYS {
+        if let Some(v) = doc.get(k) {
+            kept.insert(k.to_string(), v.clone());
+        }
+    }
+    serde_json::Value::Object(kept).to_string()
+}
 
 /// MQTT topic-filter match — `+` for one level, `#` for the rest.
 ///
@@ -356,6 +398,7 @@ pub fn run_capture_agent(
         match rx.recv_timeout(wait) {
             Ok((topic, payload, qos, retained)) => {
                 if !cfg.ignored(&topic) {
+                    let payload = status_only(&topic, payload);
                     if let Some(d) = engine.observe(&topic, &payload, now_us(), qos, retained, bus) {
                         if recent.len() >= 12 {
                             recent.remove(0);
@@ -563,6 +606,40 @@ mod tests {
         // Neighbours of the ephemeral root are still history.
         assert!(!cfg.ignored("APK.audio/Gui/Mixer/Strip/src_hooks/Fader"));
         assert!(!cfg.ignored("APK.audio/Gui/Livestock"));
+    }
+
+    #[test]
+    fn discovery_information_never_reaches_the_database() {
+        // Even an ini that ignores nothing about discovery.
+        let dir = std::env::temp_dir().join("apkaudio-sql-ini-discovery");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.ini");
+        std::fs::write(&p, "[sql]\ntopic_ignore = $SYS/#\n").unwrap();
+        let cfg = CaptureConfig::from_ini(&p);
+        assert!(cfg.ignored("APK.audio/System/Protocols/dante/Device/Metro16-DANTE2AVB/Channel/Ch16/sample_rate"));
+        assert!(cfg.ignored("APK.audio/System/Protocols/dnssd/Device/foo/last_online"));
+        assert!(cfg.ignored("APK.audio/System/Protocols/visa/Scan/progress"));
+        assert!(cfg.ignored("APK.audio/System/Gui/Discovered/Audio"));
+        // The plugin's own status is not discovery information.
+        assert!(!cfg.ignored("APK.audio/System/Protocols/dante/status"));
+        assert!(!cfg.ignored("APK.audio/Discovery/dante/dante:metro16"));
+    }
+
+    #[test]
+    fn a_presence_document_is_stored_as_its_status_only() {
+        let doc = r#"{"schemaVersion":2,"protocol":"dante","deviceId":"dante:metro16","state":"active",
+            "since":"2026-09-17T10:00:00Z","make":"Metric Halo","model":"Metro16","address":"10.0.0.5",
+            "lastOnline":"2026-09-17T10:00:00Z","lastOffline":null,"lastDiscovered":"2026-09-17T10:00:00Z"}"#;
+        let kept = status_only("APK.audio/Discovery/dante/dante:metro16", doc.to_string());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&kept).unwrap(),
+            serde_json::json!({"lastOnline":"2026-09-17T10:00:00Z","lastOffline":null,
+                "lastDiscovered":"2026-09-17T10:00:00Z"})
+        );
+        // Everything else passes through untouched.
+        let other = r#"{"make":"x"}"#.to_string();
+        assert_eq!(status_only("APK.audio/Gui/Mixer/Strip/a", other.clone()), other);
+        assert_eq!(status_only("APK.audio/Discovery/dante/x", "gone".into()), "gone");
     }
 
     #[test]
