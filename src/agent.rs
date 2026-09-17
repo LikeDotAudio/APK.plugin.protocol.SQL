@@ -141,6 +141,57 @@ impl CaptureConfig {
     }
 }
 
+/// How long a batch is retried before the capture gives up and exits.
+///
+/// Sized to a Galera failover, not to a network blip: behind SQL-Proxy, a
+/// killed writer node took 9 s to be evicted and replaced (measured
+/// 2026-09-17). A minute covers that several times over; past it, the database
+/// is not failing over, it is gone, and exiting with `WriteFailed` is honest.
+pub const WRITE_RETRY_WINDOW: Duration = Duration::from_secs(60);
+
+/// Write a batch, reconnecting and retrying the SAME batch until it lands or
+/// [`WRITE_RETRY_WINDOW`] runs out.
+///
+/// Each retry first asks whether the previous attempt in fact committed — a
+/// connection can die between the server's COMMIT and the client reading its
+/// OK — so a batch is never written twice and never dropped.
+fn flush_with_retry(writer: &mut Writer, pending: &[Delta]) -> Result<u64, mysql::Error> {
+    let started = Instant::now();
+    let mut backoff = Duration::from_millis(250);
+    let mut last_err = match writer.flush(pending) {
+        Ok(n) => return Ok(n),
+        Err(e) => e,
+    };
+    while started.elapsed() < WRITE_RETRY_WINDOW {
+        eprintln!("⚠️  [SQL] write failed ({last_err}) — reconnecting, batch of {} held", pending.len());
+        std::thread::sleep(backoff);
+        backoff = (backoff * 2).min(Duration::from_secs(5));
+        if let Err(e) = writer.reconnect() {
+            last_err = e;
+            continue;
+        }
+        match writer.batch_committed(pending) {
+            Ok(true) => {
+                eprintln!("✅ [SQL] the failed attempt had committed — not writing it twice");
+                return Ok(pending.iter().filter(|d| !d.segments.is_empty()).count() as u64);
+            }
+            Ok(false) => {}
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        }
+        match writer.flush(pending) {
+            Ok(n) => {
+                eprintln!("✅ [SQL] reconnected after {:?}; batch written, session unbroken", started.elapsed());
+                return Ok(n);
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
 /// Topics that are NEVER written to SQL, whatever `topic_ignore` says.
 ///
 /// `APK.audio/Gui/Live` is the bus's EPHEMERAL root: `mixer-live-bus.js` puts
@@ -330,13 +381,13 @@ pub fn run_capture_agent(
         let stale = !pending.is_empty()
             && batch_opened.elapsed() >= Duration::from_millis(cfg.batch_max_ms);
         if full || stale {
-            match writer.flush(&pending) {
+            match flush_with_retry(&mut writer, &pending) {
                 Ok(n) => {
                     println!("✍️  [SQL] wrote {n} deltas ({} rows this session)", writer.rows_written());
                     last_write_at = crate::mariadb::datetime6(now_us());
                 }
                 Err(e) => {
-                    eprintln!("🛑 [SQL] write failed: {e}");
+                    eprintln!("🛑 [SQL] write failed after {WRITE_RETRY_WINDOW:?} of retries: {e}");
                     end = EndReason::WriteFailed;
                     break;
                 }
@@ -347,7 +398,12 @@ pub fn run_capture_agent(
 
         if last_beat.elapsed() >= Duration::from_millis(cfg.heartbeat_ms) {
             if let Err(e) = writer.heartbeat() {
-                eprintln!("⚠️  [SQL] heartbeat failed: {e}");
+                eprintln!("⚠️  [SQL] heartbeat failed: {e} — reconnecting");
+                // The next flush would find the dead connection anyway; finding
+                // it here costs nothing and keeps the session's heartbeat true.
+                if writer.reconnect().is_ok() {
+                    let _ = writer.heartbeat();
+                }
             }
             let (observed, written) = engine.counters();
             publish_capture(

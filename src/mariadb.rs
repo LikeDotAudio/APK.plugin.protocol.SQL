@@ -25,7 +25,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use mysql::prelude::*;
-use mysql::{params, Conn, OptsBuilder, Transaction, TxOpts};
+use mysql::{params, Conn, Opts, OptsBuilder, Transaction, TxOpts};
 
 /// Rows per statement. Multi-row inserts are bounded by `max_allowed_packet`,
 /// which on shared hosting is whatever the host decided it is; a hundred rows
@@ -143,6 +143,11 @@ const TYPE_TREE: &[(&str, &str, Option<&str>, i32, &str)] = &[
 /// An open capture session and the connection it writes through.
 pub struct Writer {
     conn: Conn,
+    /// Kept so the SAME session can reconnect. Behind SQL-Proxy a connection is
+    /// pinned to one Galera node, and when that node dies ProxySQL drops the
+    /// client; the cluster carries on under a new writer, and so must the
+    /// session (measured 2026-09-17: the capture exited instead).
+    opts: Opts,
     types: TypeIds,
     /// path_hash → topic_guid, so a topic seen a thousand times costs one
     /// `SELECT` in total. The bus has a bounded topic set and an unbounded
@@ -166,13 +171,14 @@ impl Writer {
         broker_port: u16,
         bus: &str,
     ) -> mysql::Result<Writer> {
-        let opts = OptsBuilder::new()
+        let opts: Opts = OptsBuilder::new()
             .ip_or_hostname(Some(db.host.clone()))
             .tcp_port(db.port)
             .user(Some(db.user.clone()))
             .pass(Some(db.password.clone()))
-            .db_name(Some(db.database.clone()));
-        let mut conn = Conn::new(opts)?;
+            .db_name(Some(db.database.clone()))
+            .into();
+        let mut conn = Conn::new(opts.clone())?;
 
         let types = ensure_type_tree(&mut conn)?;
 
@@ -195,7 +201,7 @@ impl Writer {
         )?;
         tx.commit()?;
 
-        Ok(Writer { conn, types, topics: HashMap::new(), session_guid, rows_written: 0 })
+        Ok(Writer { conn, opts, types, topics: HashMap::new(), session_guid, rows_written: 0 })
     }
 
     pub fn session_guid_hex(&self) -> String {
@@ -221,7 +227,54 @@ impl Writer {
     /// (parents before children is the only ordering `fk_topic_parent` needs),
     /// and identities, deltas and leaf touches each go in a single multi-row
     /// statement. A 500-delta batch becomes roughly sixteen round trips.
+    ///
+    /// # A failed flush leaves the writer as it found it
+    ///
+    /// Step 3 caches each topic GUID it creates *before* the transaction
+    /// commits. If the transaction then dies — a Galera node killed under it —
+    /// those rows are rolled back and the cache would name topics that do not
+    /// exist, so every retry would fail its foreign key. The GUIDs this call
+    /// added are therefore removed again on any error, and the batch can be
+    /// retried as it stands.
     pub fn flush(&mut self, batch: &[Delta]) -> mysql::Result<u64> {
+        let mut added: Vec<[u8; 32]> = Vec::new();
+        let result = self.flush_once(batch, &mut added);
+        if result.is_err() {
+            for hash in &added {
+                self.topics.remove(hash);
+            }
+        }
+        result
+    }
+
+    /// Open a new connection for this same session. The session row, the type
+    /// tree and every committed topic are already in the database, so nothing
+    /// else has to be redone.
+    pub fn reconnect(&mut self) -> mysql::Result<()> {
+        self.conn = Conn::new(self.opts.clone())?;
+        Ok(())
+    }
+
+    /// Did this batch commit even though the call reported an error?
+    ///
+    /// A connection can die AFTER the server committed and BEFORE the client
+    /// read the OK. Retrying that batch would be refused on its primary keys.
+    /// A transaction is atomic and every delta GUID is minted here, so one
+    /// lookup of one GUID from the batch answers for all of it.
+    pub fn batch_committed(&mut self, batch: &[Delta]) -> mysql::Result<bool> {
+        let writable: Vec<&Delta> = batch.iter().filter(|d| !d.segments.is_empty()).collect();
+        let Some(first) = writable.first() else { return Ok(true) };
+        let found: Option<u8> = self.conn.exec_first(
+            "SELECT 1 FROM bus_delta WHERE delta_guid = ?",
+            (first.delta_guid.to_vec(),),
+        )?;
+        if found.is_some() {
+            self.rows_written += writable.len() as u64;
+        }
+        Ok(found.is_some())
+    }
+
+    fn flush_once(&mut self, batch: &[Delta], added: &mut Vec<[u8; 32]>) -> mysql::Result<u64> {
         if batch.is_empty() {
             return Ok(0);
         }
@@ -306,6 +359,7 @@ impl Writer {
                         mysql::Value::from(stamp),
                     ]);
                     self.topics.insert(*hash, guid);
+                    added.push(*hash);
                 }
                 tx.exec_drop(
                     format!(
