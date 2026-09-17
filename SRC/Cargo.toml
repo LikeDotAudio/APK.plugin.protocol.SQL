@@ -2,10 +2,10 @@
 name = "apkaudio-sql"
 version = "0.1.0"
 edition.workspace = true
-workspace = "../.."
+workspace = "../../APK:plugins:Build/SRC"
 
 [dependencies]
-apkaudio-contracts = { path = "../../contracts/rust" }
+apkaudio-contracts = { path = "../../APK:BareMetal/SRC/contracts/rust" }
 uuid = { version = "1", features = ["v7"] }
 sha2 = "0.10"
 serde_json = "1.0"
