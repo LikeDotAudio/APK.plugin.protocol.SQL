@@ -32,6 +32,8 @@ use apkaudio_sql::agent::{run_capture_agent, CaptureConfig};
 use apkaudio_sql::mariadb::DatabaseConfig;
 
 fn main() {
+    // This crate's own name and version into `incoming/api` (PLAN-3407.01).
+    apk_plugin_runner::stamp!();
     // `MQTT_HOST`/`MQTT_PORT` first, the names the runner reads; `--host` and
     // `--port` override them below and are written back so the runner's own
     // session dials the same broker the capture does.
