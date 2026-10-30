@@ -41,7 +41,7 @@ A missing credential is named and the process exits 1 (`DatabaseConfig::from_env
 | `[sql] topic_listen` | `CaptureConfig::from_ini` | subscription, default `APK.audio/#` |
 | `[sql] topic_ignore` | `CaptureConfig::from_ini` | never recorded, on top of `NEVER_RECORDED` in `SRC/src/agent.rs` |
 | `[sql] topic_publish` | `CaptureConfig::from_ini` | retained counters JSON |
-| `[database] vendor` | `CaptureConfig::from_ini` | a label only — the writer is MariaDB (`SRC/src/mariadb.rs`) |
+| `[database] vendor` | `CaptureConfig::from_ini` | must be `mariadb`, the only writer (`SRC/src/mariadb.rs`); any other value stops `sql-capture` at start by name (`CaptureConfig::writer`) |
 | `[database] batch_max_rows`, `batch_max_ms`, `heartbeat_ms` | `CaptureConfig::from_ini` | batching and session heartbeat |
 | `[database] host`, `port`, `database` | **nothing** | the connection comes from `APK_SQL_*` |
 

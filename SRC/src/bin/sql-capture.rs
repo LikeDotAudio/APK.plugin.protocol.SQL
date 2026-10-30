@@ -65,6 +65,13 @@ fn main() {
         return;
     }
 
+    // A vendor with no writer is named, not stamped on the session as if it
+    // were being fed (LOOSE-sql-config).
+    if let Err(why) = cfg.writer() {
+        eprintln!("🛑 [SQL] {why} ({})", ini.display());
+        std::process::exit(1);
+    }
+
     // A missing credential is named, not guessed at. "Could not connect" with
     // no reason is the failure this subsystem exists to stop producing.
     let database = match DatabaseConfig::from_env() {

@@ -135,11 +135,38 @@ impl CaptureConfig {
         cfg
     }
 
+    /// The vendor, if this crate can write to it — otherwise why not, by name.
+    ///
+    /// `vendor` is retained at `APK.audio/Gui/Sql/Status/Vendor` and stamped on
+    /// the session row, so a value the writer cannot honour would tell the
+    /// Protocols window a mirror is being fed that is not (LOOSE-sql-config).
+    /// The writer is `mariadb.rs` and nothing else; a second vendor joins
+    /// [`WRITERS`] in the same change that adds its writer.
+    pub fn writer(&self) -> Result<&str, String> {
+        let v = self.vendor.to_ascii_lowercase();
+        WRITERS
+            .iter()
+            .copied()
+            .find(|w| *w == v)
+            .ok_or_else(|| {
+                format!(
+                    "[database] vendor = {} has no writer in this crate — it writes only: {}",
+                    self.vendor,
+                    WRITERS.join(", ")
+                )
+            })
+    }
+
     fn ignored(&self, topic: &str) -> bool {
         NEVER_RECORDED.iter().any(|f| topic_matches(f, topic))
             || self.capture_ignore.iter().any(|f| topic_matches(f, topic))
     }
 }
+
+/// The vendors this crate has a writer for. `src/mariadb.rs` (the `mysql`
+/// crate) is the only one; DATABASE:schema:SQL/schema also holds mssql and
+/// postgres schemas, which have no writer here.
+pub const WRITERS: &[&str] = &["mariadb"];
 
 /// How long a batch is retried before the capture gives up and exits.
 ///
@@ -652,6 +679,26 @@ mod tests {
         assert!(cfg.ignored("APK.audio/System/Protocols/komand/monitor/in"));
         assert!(!cfg.ignored("APK.audio/System/Protocols/komand/monitor/out"));
         assert!(cfg.ignored("APK.audio/System/Protocols/sql/pub"));
+    }
+
+    #[test]
+    fn a_vendor_with_no_writer_is_refused_by_name() {
+        let dir = std::env::temp_dir().join("apkaudio-sql-ini-vendor");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.ini");
+        for (vendor, ok) in [("mariadb", true), ("MariaDB", true), ("postgres", false), ("mssql", false)] {
+            std::fs::write(&p, format!("[database]\nvendor = {vendor}\n")).unwrap();
+            let cfg = CaptureConfig::from_ini(&p);
+            match cfg.writer() {
+                Ok(w) => assert!(ok, "{vendor} accepted as {w}"),
+                Err(why) => {
+                    assert!(!ok, "{vendor} refused: {why}");
+                    assert!(why.contains(vendor), "the refusal names the value: {why}");
+                }
+            }
+        }
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.ini");
+        assert_eq!(CaptureConfig::from_ini(&shipped).writer(), Ok("mariadb"));
     }
 
     #[test]
