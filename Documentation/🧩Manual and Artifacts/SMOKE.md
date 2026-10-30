@@ -4,7 +4,7 @@ Is `PLUGIN.SQL` deployed? Written by `.apk.scripts/smoke.py` from the module's o
 
 ← [Wiki home](../README.md)
 
-**✅ PASS** — 1/1 checks, since 2026-10-30 12:50 EDT
+**✅ PASS** — 1/1 checks, since 2026-10-30 12:51 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
@@ -12,4 +12,4 @@ Is `PLUGIN.SQL` deployed? Written by `.apk.scripts/smoke.py` from the module's o
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/PLUGINS/PLUGIN.SQL`
 
-<!-- smoke:sig 53e11d775bfd since 2026-10-30 12:50 EDT -->
+<!-- smoke:sig 5daad2aa3fa7 since 2026-10-30 12:51 EDT -->
