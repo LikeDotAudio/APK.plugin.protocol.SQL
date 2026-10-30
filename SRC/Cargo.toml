@@ -9,7 +9,8 @@
 # it links: apkaudio-contracts and apk-plugin-runner, both from APK.plugin.SDK by
 # tag, so `git archive HEAD` of this repository builds with nothing around it.
 # In the monorepo they are patched back to the local paths: by
-# PODS/POD.THICK/PLUGINS/.cargo/config.toml when cargo runs inside this folder,
+# a generated, locally excluded SRC/.cargo/config.toml when cargo runs here
+# (.apk.scripts/plugin_standalone.py --apply writes it),
 # and by `--config 'patch…'` on the broker image's cargo line (that image COPYs
 # only the runner and contracts, not the rest of the plugin tree).
 # The lockfile was cut from the plugin workspace's, so the versions are the
