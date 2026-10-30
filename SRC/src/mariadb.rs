@@ -19,8 +19,8 @@
 //! `AUTO_INCREMENT` would make the three mirrors three separate databases that
 //! happen to share a shape. Every key written by this file is a UUIDv7 the
 //! listener generated, so the same delta carries the same 16 bytes into MariaDB,
-//! PostgreSQL and SQL Server -- `APK:BareMetal/SQL/schema/delta-capture.*.sql`,
-//! held identical by `APK:BareMetal/SQL/test/check-mirror-parity.py`.
+//! PostgreSQL and SQL Server -- `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/delta-capture.*.sql`,
+//! held identical by `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/test/check-mirror-parity.py`.
 
 use std::collections::{BTreeMap, HashMap};
 
