@@ -6,9 +6,12 @@
 # every member before it compiles one, so the broker image had to COPY all 39
 # POD.THICK plugin and library folders to build this one binary — and any plugin
 # edit invalidated the broker's build cache. Standing alone it needs only what
-# it links: apkaudio-contracts, and apk-plugin-runner by path. The runner is
-# still a member of the plugin workspace; cargo reads that workspace's root
-# manifest only to inherit the runner's edition, never its members.
+# it links: apkaudio-contracts and apk-plugin-runner, both from APK.plugin.SDK by
+# tag, so `git archive HEAD` of this repository builds with nothing around it.
+# In the monorepo they are patched back to the local paths: by
+# PODS/POD.THICK/PLUGINS/.cargo/config.toml when cargo runs inside this folder,
+# and by `--config 'patch…'` on the broker image's cargo line (that image COPYs
+# only the runner and contracts, not the rest of the plugin tree).
 # The lockfile was cut from the plugin workspace's, so the versions are the
 # ones the plugin image already ships. Keep rumqttc on the runner's 0.24.
 [package]
@@ -17,11 +20,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-apkaudio-contracts = { path = "../../../NODE.BareMetal/SRC/contracts/rust" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
 # The runner answers `outgoing/selftest_run`, publishes config.ini retained and
 # carries the last will — what the orchestrator did for this crate until it
 # stopped hosting protocols. Only `src/bin/sql-capture.rs` uses it.
-apk-plugin-runner = { path = "../../../DISCOVERY.Engine/SRC/RUNNER" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
 uuid = { version = "1", features = ["v7"] }
 sha2 = "0.10"
 serde_json = "1.0"

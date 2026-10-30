@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, the root of its own workspace (`SRC/Cargo.toml` `[workspace]`, `SRC/Cargo.lock`; PLAN-3406.01) — it links `apk-plugin-runner` by path from `DISCOVERY.Engine/SRC/RUNNER` |
+| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, the root of its own workspace (`SRC/Cargo.toml` `[workspace]`, `SRC/Cargo.lock`; PLAN-3406.01) — it takes `apk-plugin-runner` and `apkaudio-contracts` from APK.plugin.SDK (`sdk-v0.1`), patched back to `DISCOVERY.Engine/SRC/RUNNER` and the contracts inside the monorepo |
 | **Built by** | `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/Dockerfile`: copies only the contracts, the runner (plus the plugin workspace's root manifest, for the runner's inherited edition) and this crate, `cargo build --release --locked --bin sql-capture`, stages `SRC/config.ini` as `/app/config.ini`; image `broker-sqlcapture:local`. It is **not** in the shared `apk-plugins:local` image's compose (`DISCOVERY.Engine/Docker/docker-compose.yml` does not include it) |
 | **Container** | `Broker-SqlCapture`, service `sql-capture` in the broker stack's compose, `restart: unless-stopped`, after `mosquitto` is healthy, `--config /app/config.ini`, broker `mqtt` by default |
 | **Writes to** | `APK_SQL_HOST` — compose default `sql-proxy:3306`, the Galera cluster of `PODS/POD.database/DATABASE.server.SQL` |
