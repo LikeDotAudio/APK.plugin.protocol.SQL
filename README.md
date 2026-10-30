@@ -86,6 +86,10 @@ are refused in code (`NEVER_RECORDED`), whatever `topic_ignore` says.
   `host`, `port` and `database` keys break this rule today: nothing reads them.
 - **One container writes the timeline.** No `Docker/` here, so there is never a second capture.
 
+## Wiki
+
+The depth — principles, architecture, delivery, smoke results — is in the wiki: [Documentation/README.md](Documentation/README.md).
+
 ## Plans
 
 Plans live only in `Documentation/🛣Roadmap/roadmap.htm` at the root of APK.audio.
