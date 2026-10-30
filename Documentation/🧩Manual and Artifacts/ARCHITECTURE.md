@@ -4,8 +4,8 @@
 
 - In the pod it is the container `Broker-SqlCapture`, started with the broker by
   `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/docker-compose.yml`. It needs the `APK_SQL_*` variables.
-- Bench run, bounded, no runner: from `PODS/POD.THICK/DISCOVERY.Engine/SRC`,
-  `cargo run -p apkaudio-sql --bin sql-capture -- --env .env --seconds 30`.
+- Bench run, bounded, no runner: from `PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC` (its own workspace),
+  `cargo run --bin sql-capture -- --env .env --seconds 30`.
 - Watch it: retained `APK.audio/Gui/Sql/Status/*` (where it points) and `APK.audio/Gui/Sql/Capture/*`
   (counters), the Protocols window's SQL frames, and the runner's `APK.audio/System/Protocols/sql/…`.
 

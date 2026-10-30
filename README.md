@@ -6,7 +6,7 @@ SQL — the DataBus timeline delta capture: a row only when a topic value actual
 |---|---|
 | **Recipe** | **no `Docker/` here, on purpose**: the container is `Broker-SqlCapture` (service `sql-capture`), built by `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/Dockerfile` (from this `SRC/`) and run by that stack's `docker-compose.yml` beside the broker — a second `Docker/` here would be a second container writing the same timeline |
 | **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git) — crate `apkaudio-sql`, bin `sql-capture` (`SRC/src/bin/sql-capture.rs`); `SRC/config.ini` is staged into that image as `/app/config.ini` and passed with `--config` |
-| **Workspace** | `PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml`; the orchestrator neither links nor runs it (PLAN-3316.01, 2026-09-27) |
+| **Workspace** | its own — `SRC/Cargo.toml` carries `[workspace]` and `SRC/Cargo.lock` (PLAN-3406.01), so the broker image copies only this crate, `apk-plugin-runner` and the contracts. It links the runner by path from `DISCOVERY.Engine/SRC/RUNNER`. The orchestrator neither links nor runs it (PLAN-3316.01, 2026-09-27) |
 | **Runner** | without `--seconds`, `sql-capture` runs its capture as the one agent of `apk_plugin_runner::serve`, so the runner publishes `config.ini` retained, holds the last will, ticks telemetry and answers `APK.audio/System/Protocols/sql/outgoing/selftest_run` |
 | **Talks to** | the broker (`--host`, compose default `mqtt` = Storage-Broker), and the database named by `APK_SQL_HOST` — compose default `sql-proxy:3306`, the Galera cluster of `PODS/POD.database/DATABASE.server.SQL` |
 
@@ -15,11 +15,11 @@ Hosting is a compose fact, not a directory fact: the crate is a plugin like the 
 ## Run, build, test
 
 ```bash
-# From PODS/POD.THICK/DISCOVERY.Engine/SRC (the workspace root):
-cargo test -p apkaudio-sql                       # the DeltaEngine, config parsing, self test — no database
-cargo run -p apkaudio-sql --bin sql-capture -- --help
+# From PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC (its own workspace root):
+cargo test --locked                              # the DeltaEngine, config parsing, self test — no database
+cargo run --bin sql-capture -- --help
 # A bounded bench run against a real database (prints a summary, no runner):
-cargo run -p apkaudio-sql --bin sql-capture -- --env .env --seconds 30
+cargo run --bin sql-capture -- --env .env --seconds 30
 ```
 
 | Flag | Default | What |

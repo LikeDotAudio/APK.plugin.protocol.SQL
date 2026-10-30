@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, a member of the `PODS/POD.THICK/DISCOVERY.Engine/SRC` workspace |
-| **Built by** | `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/Dockerfile`: copies the plugin workspace, `cargo build --release -p apkaudio-sql --bin sql-capture`, stages `SRC/config.ini` as `/app/config.ini`; image `broker-sqlcapture:local`. It is **not** in the shared `apk-plugins:local` image's compose (`DISCOVERY.Engine/Docker/docker-compose.yml` does not include it) |
+| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, the root of its own workspace (`SRC/Cargo.toml` `[workspace]`, `SRC/Cargo.lock`; PLAN-3406.01) — it links `apk-plugin-runner` by path from `DISCOVERY.Engine/SRC/RUNNER` |
+| **Built by** | `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/Dockerfile`: copies only the contracts, the runner (plus the plugin workspace's root manifest, for the runner's inherited edition) and this crate, `cargo build --release --locked --bin sql-capture`, stages `SRC/config.ini` as `/app/config.ini`; image `broker-sqlcapture:local`. It is **not** in the shared `apk-plugins:local` image's compose (`DISCOVERY.Engine/Docker/docker-compose.yml` does not include it) |
 | **Container** | `Broker-SqlCapture`, service `sql-capture` in the broker stack's compose, `restart: unless-stopped`, after `mosquitto` is healthy, `--config /app/config.ini`, broker `mqtt` by default |
 | **Writes to** | `APK_SQL_HOST` — compose default `sql-proxy:3306`, the Galera cluster of `PODS/POD.database/DATABASE.server.SQL` |
 | **Live URL** | none; it serves no page. Its output is rows and retained topics |
@@ -11,8 +11,8 @@
 ## Test
 
 ```bash
-cd PODS/POD.THICK/DISCOVERY.Engine/SRC
-cargo test -p apkaudio-sql        # 29 tests: DeltaEngine, ini parsing, vendor refusal, self test — no database
+cd PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC
+cargo test --locked               # 29 tests: DeltaEngine, ini parsing, vendor refusal, self test — no database
 ```
 
 `Documentation/🧩Manual and Artifacts/SMOKE.md` is written by `.apk.scripts/smoke.py` (checks the repo is pushed).

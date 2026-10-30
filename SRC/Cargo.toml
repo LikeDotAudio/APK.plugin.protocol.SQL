@@ -1,8 +1,20 @@
+# apkaudio-sql — the bus timeline capture (`sql-capture`), run as
+# Broker-SqlCapture by PODS/POD.databus/DATABUS.Broker.MQTT.
+#
+# ITS OWN WORKSPACE, AND ITS OWN Cargo.lock (PLAN-3406.01). It was a member of
+# the plugin workspace (DISCOVERY.Engine/SRC/Cargo.toml), and cargo resolves
+# every member before it compiles one, so the broker image had to COPY all 39
+# POD.THICK plugin and library folders to build this one binary — and any plugin
+# edit invalidated the broker's build cache. Standing alone it needs only what
+# it links: apkaudio-contracts, and apk-plugin-runner by path. The runner is
+# still a member of the plugin workspace; cargo reads that workspace's root
+# manifest only to inherit the runner's edition, never its members.
+# The lockfile was cut from the plugin workspace's, so the versions are the
+# ones the plugin image already ships. Keep rumqttc on the runner's 0.24.
 [package]
 name = "apkaudio-sql"
 version = "0.1.0"
-edition.workspace = true
-workspace = "../../../DISCOVERY.Engine/SRC"
+edition = "2024"
 
 [dependencies]
 apkaudio-contracts = { path = "../../../NODE.BareMetal/SRC/contracts/rust" }
@@ -19,3 +31,6 @@ mysql = { version = "28", default-features = false, features = ["minimal-rust", 
 [[bin]]
 name = "sql-capture"
 path = "src/bin/sql-capture.rs"
+
+# Detach from the plugin workspace: this crate is the root of its own.
+[workspace]

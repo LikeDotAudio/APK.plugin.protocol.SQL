@@ -15,6 +15,7 @@ The rules `sql-capture` keeps, each with the code that keeps it. Ecosystem rules
 | **A gap reads as "not watching".** The session row carries a heartbeat; a killed capture leaves no `ended_at` and a stopped heartbeat. | `Writer::heartbeat` (`SRC/src/mariadb.rs:537`), `heartbeat_ms` |
 | **Declare a key only where a named function loads it.** | `CaptureConfig::from_ini` (`SRC/src/agent.rs:66`) beside each key in `SRC/config.ini` |
 | **One container writes the timeline.** No `Docker/` in this repo; the only container is `Broker-SqlCapture` in the broker stack. | `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/docker-compose.yml` service `sql-capture` |
+| **The broker's capture builds without the plugins.** This crate is its own Cargo workspace and lockfile, so building it needs only the contracts and the runner; a plugin edit never touches the broker image. | `[workspace]` and `SRC/Cargo.lock`; `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/Dockerfile` (PLAN-3406.01) |
 
 ## Where the code breaks a rule
 
