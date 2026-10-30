@@ -21,11 +21,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.3" }
 # The runner answers `outgoing/selftest_run`, publishes config.ini retained and
 # carries the last will — what the orchestrator did for this crate until it
 # stopped hosting protocols. Only `src/bin/sql-capture.rs` uses it.
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.3" }
 uuid = { version = "1", features = ["v7"] }
 sha2 = "0.10"
 serde_json = "1.0"
