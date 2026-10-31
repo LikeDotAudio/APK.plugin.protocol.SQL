@@ -558,7 +558,7 @@ fn truncate(s: &str, n: usize) -> String {
 }
 
 /// `APK.audio/Gui/Sql/Status/{field}` — the contract's builder
-/// (`topics::gui_sql_status`, contracts 0.2.0 / sdk-v0.6). The fields are
+/// (`topics::gui_sql_status`, since contracts 0.2.0 / sdk-v0.6). The fields are
 /// constants, so a refusal is a programming error.
 pub fn gui_sql_status(field: &str) -> String {
     apkaudio_contracts::topics::gui_sql_status(field).expect("a constant Gui/Sql/Status field")
