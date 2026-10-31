@@ -11,7 +11,7 @@
 # Docker/Dockerfile, which copied runner and contracts out of the checkout).
 # THE CONTEXT IS THIS REPO'S SRC/ AND NOTHING ELSE. apkaudio-sql is its own
 # cargo workspace (PLAN-3406.01) and names apk-plugin-runner and
-# apkaudio-contracts from APK.plugin.SDK by tag (sdk-v0.5); SRC/Cargo.lock
+# apkaudio-contracts from APK.plugin.SDK by the tag SRC/Cargo.toml pins; SRC/Cargo.lock
 # records that tag's commit, so `--locked` builds exactly what `cargo test`
 # passed in a standalone clone, and `git archive HEAD:SRC` is a full context.
 # The ignore list is SRC/.dockerignore (target/ and the generated .cargo/).
