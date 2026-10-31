@@ -177,7 +177,7 @@ impl CaptureConfig {
 }
 
 /// The vendors this crate has a writer for. `src/mariadb.rs` (the `mysql`
-/// crate) is the only one; DATABASE:schema:SQL/schema also holds mssql and
+/// crate) is the only one; DATABASE.schema.SQL/schema also holds mssql and
 /// postgres schemas, which have no writer here.
 pub const WRITERS: &[&str] = &["mariadb"];
 

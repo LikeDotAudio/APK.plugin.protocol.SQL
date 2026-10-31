@@ -31,7 +31,7 @@
 //! `IDENTITY(1,1)` and `GENERATED AS IDENTITY` each count on their own, so the
 //! same delta written to all three mirrors would carry three different ids and
 //! the captures could never be compared. The mirrors live in
-//! `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/` and `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/test/check-mirror-parity.py`
+//! `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE.schema.SQL/schema/` and `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE.schema.SQL/test/check-mirror-parity.py`
 //! is what proves they agree.
 
 pub mod agent;

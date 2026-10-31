@@ -19,8 +19,8 @@
 //! `AUTO_INCREMENT` would make the three mirrors three separate databases that
 //! happen to share a shape. Every key written by this file is a UUIDv7 the
 //! listener generated, so the same delta carries the same 16 bytes into MariaDB,
-//! PostgreSQL and SQL Server -- `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/delta-capture.*.sql`,
-//! held identical by `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/test/check-mirror-parity.py`.
+//! PostgreSQL and SQL Server -- `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE.schema.SQL/schema/delta-capture.*.sql`,
+//! held identical by `PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE.schema.SQL/test/check-mirror-parity.py`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -54,7 +54,7 @@ pub type DbResult<T> = Result<T, DbError>;
 /// THE COLUMNS THIS WRITER NAMES, per table — one list each, used to build the
 /// SQL below and checked against the vendored DDL (`SRC/schema/`) by
 /// `tests::every_column_written_exists_in_the_schema` (audit #1). The schema
-/// is owned by NODE.BareMetal `DATABASE:schema:SQL`; a column renamed there
+/// is owned by NODE.BareMetal `DATABASE.schema.SQL`; a column renamed there
 /// fails `cargo test` here, not the capture at run time.
 pub const SESSION_INSERT: &[&str] = &[
     "session_guid", "listener", "vendor", "broker_host", "broker_port", "bus", "started_at", "heartbeat_at",
@@ -773,7 +773,7 @@ mod tests {
     #[test]
     fn the_vendored_schema_is_the_owners() {
         let owner = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/delta-capture.mariadb.sql");
+            .join("../../../NODE.BareMetal/SRC/Core/DATABASE.schema.SQL/schema/delta-capture.mariadb.sql");
         match std::fs::read_to_string(&owner) {
             Ok(text) => assert!(
                 text == SCHEMA,

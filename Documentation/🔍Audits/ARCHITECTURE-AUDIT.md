@@ -13,7 +13,7 @@ The DataBus timeline delta capture: subscribes to `APK.audio/#`, writes a row on
 | Every bus publisher | sub `APK.audio/#` minus `topic_ignore` and `NEVER_RECORDED` | Conformist (records whatever is published) |
 | Protocols window (OS DataBus ledger, `bus-ledger.js`) | retained `APK.audio/Gui/Sql/Status/*`, `…/Capture/*`, `APK.audio/System/Protocols/sql/{config,pub}` | Published Language |
 | DATABASE.server.SQL (Galera, `sql-proxy:3306`) | `mysql` crate, `APK_SQL_*` env | Customer of the DB service |
-| DATABASE:schema:SQL (`NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/`) | tables the `INSERT`s in `mariadb.rs` target; schema owned there, vendored read-only at `SRC/schema/` and checked by `cargo test` | Shared database (schema in another repo), contract-tested |
+| DATABASE.schema.SQL (`NODE.BareMetal/SRC/Core/DATABASE.schema.SQL/schema/`) | tables the `INSERT`s in `mariadb.rs` target; schema owned there, vendored read-only at `SRC/schema/` and checked by `cargo test` | Shared database (schema in another repo), contract-tested |
 | DATABUS.Broker.MQTT | its compose runs the container; the image recipe is this repo's `Docker/Dockerfile` (context `SRC/`) once that compose switches (handoff) | Hosted by (run) |
 | Any mirroring agent (AUDIO.komand today) | `topic_ignore` `APK.audio/+/monitor/in` — a convention, no agent named | Published Language |
 
