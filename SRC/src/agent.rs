@@ -254,11 +254,18 @@ fn flush_with_retry(writer: &mut Writer, pending: &[Delta]) -> Result<u64, DbErr
 /// `APK.audio/Discovery/#`, and [`status_only`] cuts that down to
 /// [`DISCOVERY_STATUS_KEYS`] before it is stored. Here rather than in the ini
 /// for the meters' reason: an ini that drops a line must not start storing it.
-pub const NEVER_RECORDED: [&str; 4] = [
+///
+/// `…/Discovery/{protocol}/{deviceId}/verified` (contracts 0.4.0, ROAD-3437) is
+/// the agent's PROOF that it re-verified a thing, restated every restatement
+/// period: a liveness tick, exactly the kind of field whose cost the 2026-09-17
+/// measurement put at 1,072 MB in five hours. Status is the presence document
+/// beside it; the proof is never stored.
+pub const NEVER_RECORDED: [&str; 5] = [
     "APK.audio/Gui/Live/#",
     "APK.audio/System/Protocols/+/Device/#",
     "APK.audio/System/Protocols/+/Scan/#",
     "APK.audio/System/Gui/Discovered/#",
+    "APK.audio/Discovery/+/+/verified",
 ];
 
 /// THE MIRROR CONVENTION (audit #5). An agent that copies other agents'
@@ -696,6 +703,8 @@ mod tests {
         // The plugin's own status is not discovery information.
         assert!(!cfg.ignored("APK.audio/System/Protocols/dante/status"));
         assert!(!cfg.ignored("APK.audio/Discovery/dante/dante:metro16"));
+        // The proof leaf beside it ticks every restatement: never stored.
+        assert!(cfg.ignored("APK.audio/Discovery/dante/dante:metro16/verified"));
     }
 
     #[test]
