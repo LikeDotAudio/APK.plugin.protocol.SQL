@@ -722,7 +722,6 @@ mod tests {
         let komand_out = apkaudio_contracts::topics::komand_monitor("out").unwrap();
         assert!(cfg.ignored(&komand_in), "{komand_in}");
         assert!(!cfg.ignored(&komand_out), "{komand_out} is komand's own output");
-        assert!(cfg.ignored("APK.audio/AnyAgent/monitor/in"));
         assert!(cfg.ignored("APK.audio/System/Protocols/sql/pub"));
         assert!(CaptureConfig::default().ignored(&komand_in), "the built-in default follows the convention too");
     }

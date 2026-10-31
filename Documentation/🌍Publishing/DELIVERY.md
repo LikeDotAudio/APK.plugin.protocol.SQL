@@ -12,7 +12,7 @@
 
 ```bash
 cd PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC
-cargo test                        # 36 tests: DeltaEngine, ini parsing, vendor refusal, schema contract, self test — no database
+cargo test                        # 33 tests: DeltaEngine, ini parsing, vendor refusal, schema contract, self test — no database
 docker build -f ../Docker/Dockerfile .   # the image
 ```
 
@@ -28,7 +28,7 @@ docker build -f ../Docker/Dockerfile .   # the image
 
 ## Delivered from the 2026-10-30 audit
 
-- **Schema contract test** — every column `src/mariadb.rs` writes is declared once (`SESSION_INSERT`, `SESSION_UPDATE`, `IDENTITY_INSERT`, `TOPIC_INSERT`, `DELTA_INSERT`, `TYPE_INSERT`, walked by `WRITTEN`) and the SQL is built from those lists; `every_column_written_exists_in_the_schema` checks them against the mariadb DDL, vendored read-only at `SRC/schema/delta-capture.mariadb.sql` (owner NODE.BareMetal `DATABASE:schema:SQL`), and `the_vendored_schema_is_the_owners` fails in the monorepo when the copy drifts. Runs in `cargo test` and so in plugin CI. Verified: 36 pass (monorepo), 36 pass in a standalone copy against `sdk-v0.5`.
+- **Schema contract test** — every column `src/mariadb.rs` writes is declared once (`SESSION_INSERT`, `SESSION_UPDATE`, `IDENTITY_INSERT`, `TOPIC_INSERT`, `DELTA_INSERT`, `TYPE_INSERT`, walked by `WRITTEN`) and the SQL is built from those lists; `every_column_written_exists_in_the_schema` checks them against the mariadb DDL, vendored read-only at `SRC/schema/delta-capture.mariadb.sql` (owner NODE.BareMetal `DATABASE:schema:SQL`), and `the_vendored_schema_is_the_owners` fails in the monorepo when the copy drifts. Runs in `cargo test` and so in plugin CI. Verified: 33 pass (monorepo), 33 pass in a standalone copy against `sdk-v0.5`.
 - **`mysql::Error` behind the writer** — `mariadb::DbError` (+ `DbResult`); every public `Writer` call returns it and `agent.rs` `flush_with_retry` names `DbError`, not the vendor crate.
 - **Mirror convention instead of naming komand** — `topic_ignore` lists `APK.audio/+/monitor/in` (and the built-in default carries `MIRROR_IN`): any agent's copy of other traffic at `APK.audio/{Agent}/monitor/in` is not recorded; `monitor/out` is. This also fixes a live miss: AUDIO.komand moved its mirror to the contract's `komand_monitor("in")` = `APK.audio/Komand/monitor/in`, which the old literal `…/System/Protocols/komand/monitor/in` no longer ignored. Test `the_shipped_ini_ignores_every_monitor_mirror` builds both komand topics from the contract.
 - **Own the sql-capture image** (W06 handoff) — `Docker/Dockerfile`, context `SRC/` alone, `--locked` against `sdk-v0.5`; `SRC/Cargo.lock` regenerated so `apk-plugin-runner`/`apkaudio-contracts` are `git+…?tag=sdk-v0.5#f887018`; `SRC/.dockerignore`. Verified with `docker build -f Docker/Dockerfile SRC`. Part of the DataBus broker app (container `Broker-SqlCapture`); the broker compose switching to it is DATABUS.Broker.MQTT's change (handoff filed).
