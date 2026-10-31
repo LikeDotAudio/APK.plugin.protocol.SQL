@@ -56,8 +56,14 @@ pub type DbResult<T> = Result<T, DbError>;
 /// `tests::every_column_written_exists_in_the_schema` (audit #1). The schema
 /// is owned by NODE.BareMetal `DATABASE:schema:SQL`; a column renamed there
 /// fails `cargo test` here, not the capture at run time.
-pub const SESSION_INSERT: &[&str] =
-    &["session_guid", "listener", "vendor", "broker_host", "broker_port", "bus", "started_at", "heartbeat_at"];
+pub const SESSION_INSERT: &[&str] = &[
+    "session_guid", "listener", "vendor", "broker_host", "broker_port", "bus", "started_at", "heartbeat_at",
+    "schema_version",
+];
+
+/// The timeline schema version this writer writes (`bus_session.schema_version`,
+/// NODE.BareMetal b510073). Readers and writers stage an upgrade by it.
+pub const SCHEMA_VERSION: u16 = 1;
 /// `bus_session` columns the heartbeat and the close UPDATE.
 pub const SESSION_UPDATE: &[&str] = &["heartbeat_at", "ended_at", "end_reason", "session_guid"];
 pub const IDENTITY_INSERT: &[&str] = &["guid", "type_guid", "created_at"];
@@ -247,7 +253,7 @@ impl Writer {
         insert_identity(&mut tx, session_guid, types.get("session"), now)?;
         tx.exec_drop(
             format!(
-                "INSERT INTO bus_session ({}) VALUES (:g, :l, 'mariadb', :bh, :bp, :bus, :t, :t)",
+                "INSERT INTO bus_session ({}) VALUES (:g, :l, 'mariadb', :bh, :bp, :bus, :t, :t, :sv)",
                 cols(SESSION_INSERT)
             ),
             params! {
@@ -257,6 +263,7 @@ impl Writer {
                 "bp" => broker_port,
                 "bus" => bus,
                 "t" => datetime6(now),
+                "sv" => SCHEMA_VERSION,
             },
         )?;
         tx.commit()?;

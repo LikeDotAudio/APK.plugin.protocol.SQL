@@ -35,3 +35,4 @@ docker build -f ../Docker/Dockerfile .   # the image
 - **CI pinned** — `.github/workflows/ci.yml` → `plugin-ci.yml@sdk-v0.5`.
 - **Gui/Sql topics in one place** (partial) — the 15 `APK.audio/Gui/Sql/…` literals are now `gui_sql_status`/`gui_sql_capture`/`gui_sql_wildcard` in `agent.rs`, the same names and output as contracts 0.2.0's builders; the switch to `apkaudio_contracts::topics` waits on the next SDK tag (see the audit).
 - **RP-09 tick each capture turn / RP-07 discovery filter from the contract** (from the SDK/contracts audit) — already delivered by commit 5f9d736; nothing further.
+- **Timeline schema versioned** — NODE.BareMetal b510073 added `bus_session.schema_version`; `SRC/schema/` re-vendored, `SESSION_INSERT` names the column and the writer stamps `mariadb::SCHEMA_VERSION` (1). The schema contract test requires it. Verified: 33 tests pass.

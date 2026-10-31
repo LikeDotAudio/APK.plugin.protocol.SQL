@@ -93,6 +93,9 @@ CREATE TABLE IF NOT EXISTS bus_session (
     heartbeat_at DATETIME(6)  NOT NULL,
     ended_at     DATETIME(6)      NULL,
     end_reason   VARCHAR(32)      NULL,
+    -- Which edition of this timeline schema wrote the row (PLUGIN.SQL IMPROVEMENTS
+    -- #1): readers and the writer stage an upgrade instead of guessing it.
+    schema_version SMALLINT UNSIGNED NOT NULL DEFAULT 1,
     PRIMARY KEY (session_guid),
     KEY idx_session_span (started_at, ended_at),
     CONSTRAINT fk_session_identity FOREIGN KEY (session_guid) REFERENCES bus_identity (guid)
