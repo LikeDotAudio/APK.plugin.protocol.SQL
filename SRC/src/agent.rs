@@ -260,12 +260,19 @@ fn flush_with_retry(writer: &mut Writer, pending: &[Delta]) -> Result<u64, DbErr
 /// period: a liveness tick, exactly the kind of field whose cost the 2026-09-17
 /// measurement put at 1,072 MB in five hours. Status is the presence document
 /// beside it; the proof is never stored.
-pub const NEVER_RECORDED: [&str; 5] = [
+///
+/// `…/Discovery/{protocol}/{deviceId}/record` (contracts 0.5.0, ROAD-3437 step
+/// 3) is the thing's IDENTITY — make, model, address, the typed `extra` its
+/// engine table needs. That is discovery information, not status, so by the
+/// owner's rule it is never stored either; the presence document stays the one
+/// discovery record SQL keeps.
+pub const NEVER_RECORDED: [&str; 6] = [
     "APK.audio/Gui/Live/#",
     "APK.audio/System/Protocols/+/Device/#",
     "APK.audio/System/Protocols/+/Scan/#",
     "APK.audio/System/Gui/Discovered/#",
     "APK.audio/Discovery/+/+/verified",
+    "APK.audio/Discovery/+/+/record",
 ];
 
 /// THE MIRROR CONVENTION (audit #5). An agent that copies other agents'
@@ -705,6 +712,10 @@ mod tests {
         assert!(!cfg.ignored("APK.audio/Discovery/dante/dante:metro16"));
         // The proof leaf beside it ticks every restatement: never stored.
         assert!(cfg.ignored("APK.audio/Discovery/dante/dante:metro16/verified"));
+        // The identity record beside it is discovery information: never stored.
+        assert!(cfg.ignored("APK.audio/Discovery/dante/dante:metro16/record"));
+        assert!(cfg.ignored("APK.audio/Discovery/trunk_sim/trunk_sim:caster_01/record"));
+        assert!(!cfg.ignored("APK.audio/Discovery/trunk_sim/trunk_sim:caster_01"));
     }
 
     #[test]
