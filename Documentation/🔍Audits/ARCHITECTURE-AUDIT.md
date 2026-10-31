@@ -22,17 +22,15 @@ The DataBus timeline delta capture: subscribes to `APK.audio/#`, writes a row on
 |---|---|---|
 | Coupling & Cohesion | 3 | SDK by git tag, own workspace, own image recipe from `SRC/` alone; the schema is owned elsewhere but every written column is contract-tested against a vendored copy; mirrors are ignored by convention. |
 | Boundary Integrity | 3 | DeltaEngine pure, writer isolated in `mariadb.rs` behind `DbError`; credentials never in retained config. |
-| Duplication Control | 2 | Gui/Sql topics built in one place, but locally until the next SDK tag carries contracts' builders; `topic_matches` is a private copy until LIB.MQTT is pushed. |
+| Duplication Control | 3 | Gui/Sql topics from contracts' builders, the topic matcher and filter grammar from LIB.MQTT. |
 | Testing & Contracts | 3 | Plugin CI pinned to `@sdk-v0.5`; INSERT columns checked against the DDL; mirror convention built from the contract. |
-| Change management | 3 | SDK pinned `sdk-v0.5`, `--locked` image; every session row carries `schema_version`. |
+| Change management | 3 | SDK pinned `sdk-v0.6`, LIB.MQTT `mqtt-v0.2.0`, `--locked` image; every session row carries `schema_version`. |
 Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absent / violated.
 
 ## Findings
 1. **Good — standalone, versioned SDK.** [`SRC/Cargo.toml`](../../SRC/Cargo.toml) takes `apkaudio-contracts` and `apk-plugin-runner` from APK.plugin.SDK at `sdk-v0.5`, own workspace and lockfile (PLAN-3406.01), and its own image recipe [`Docker/Dockerfile`](../../Docker/Dockerfile) built from `SRC/` alone.
 2. **Good — pure engine.** `DeltaEngine` in [`SRC/src/lib.rs`](../../SRC/src/lib.rs) holds no connection; GUIDs (UUID v7) minted here so every mirror shares ids.
 3. **Good — secrets kept off the bus.** [`SRC/config.ini`](../../SRC/config.ini) explicitly removes host/port/database (published retained) in favour of `APK_SQL_*` env; unsupported `vendor` stops the process by name.
-4. **Own status topics not yet from the contracts crate.** The `APK.audio/Gui/Sql/…` tree is built by `gui_sql_status`/`gui_sql_capture`/`gui_sql_wildcard` in `SRC/src/agent.rs` (one place). contracts 0.2.0 has the same builders, but the SDK tag this crate and its image build from (`sdk-v0.5`) does not. **Waiting on owner: publish the next SDK tag; then pin it and replace the three local fns with `use apkaudio_contracts::topics::{gui_sql_status, gui_sql_capture, gui_sql_wildcard}`.**
-5. **Private topic matcher.** `topic_matches` in `SRC/src/agent.rs` duplicates LIB.MQTT's §4.7 matcher. **Waiting on foundation W03 LIB.MQTT push** (a git dep needs LIB.MQTT pushed by the owner; then `use apkaudio_mqtt::topic_matches` and validate `capture_ignore` with `TopicFilter::new`).
-6. **Smoke page present** — [SMOKE.md](../%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md).
+4. **Smoke page present** — [SMOKE.md](../%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md).
 
 Delivered findings are recorded in [🌍Publishing/DELIVERY.md](../%F0%9F%8C%8DPublishing/DELIVERY.md).

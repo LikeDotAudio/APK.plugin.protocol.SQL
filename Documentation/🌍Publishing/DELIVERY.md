@@ -36,3 +36,8 @@ docker build -f ../Docker/Dockerfile .   # the image
 - **Gui/Sql topics in one place** (partial) — the 15 `APK.audio/Gui/Sql/…` literals are now `gui_sql_status`/`gui_sql_capture`/`gui_sql_wildcard` in `agent.rs`, the same names and output as contracts 0.2.0's builders; the switch to `apkaudio_contracts::topics` waits on the next SDK tag (see the audit).
 - **RP-09 tick each capture turn / RP-07 discovery filter from the contract** (from the SDK/contracts audit) — already delivered by commit 5f9d736; nothing further.
 - **Timeline schema versioned** — NODE.BareMetal b510073 added `bus_session.schema_version`; `SRC/schema/` re-vendored, `SESSION_INSERT` names the column and the writer stamps `mariadb::SCHEMA_VERSION` (1). The schema contract test requires it. Verified: 33 tests pass.
+- **Topic matcher from LIB.MQTT** — `apkaudio-mqtt = { git = …, tag = "mqtt-v0.2.0" }`; the private `topic_matches` is gone (`pub use apkaudio_mqtt::topic_matches`), and every `topic_ignore` entry is validated once with `TopicFilter::new` (a refused filter is said and dropped).
+- **Gui/Sql builders from contracts** — `gui_sql_status`/`gui_sql_capture`/`gui_sql_wildcard` are `apkaudio_contracts::topics`' (contracts 0.2.0 via `sdk-v0.6`).
+- **Image fetches the private sibling by secret** — `Docker/Dockerfile` takes `APK_DEPS_TOKEN` as a BuildKit secret (`apk_deps_token`, never a build arg; not in the image history — checked), so the broker compose must declare `build.secrets` (handoff). `Cargo.lock` is git-sourced at `sdk-v0.6` + `mqtt-v0.2.0`.
+
+Verified (repin wave): `cargo test` in the monorepo (33) and in a standalone copy against the tags (33); `docker compose build` of the image with the secret succeeds and `sql-capture --help` runs.

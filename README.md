@@ -18,7 +18,7 @@ Hosting is a compose fact, not a directory fact: the crate is a plugin like the 
 # From PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC (its own workspace root):
 cargo test                                       # 33 tests: DeltaEngine, config, the schema contract, self test — no database
 # The image, from SRC/ alone (what CI and the broker stack build):
-docker build -t broker-sqlcapture:local -f ../Docker/Dockerfile .
+# (BuildKit + the apk_deps_token secret for private LIB.MQTT — see Docker/Dockerfile)
 cargo run --bin sql-capture -- --help
 # A bounded bench run against a real database (prints a summary, no runner):
 cargo run --bin sql-capture -- --env .env --seconds 30

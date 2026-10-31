@@ -26,6 +26,8 @@ apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", t
 # carries the last will — what the orchestrator did for this crate until it
 # stopped hosting protocols. Only `src/bin/sql-capture.rs` uses it.
 apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.6" }
+# The MQTT topic-filter grammar (§4.7 matcher, TopicFilter), LIB.MQTT by tag.
+apkaudio-mqtt = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MQTT", tag = "mqtt-v0.2.0" }
 uuid = { version = "1", features = ["v7"] }
 sha2 = "0.10"
 serde_json = "1.0"

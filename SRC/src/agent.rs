@@ -110,8 +110,20 @@ impl CaptureConfig {
                 // function, and this is the arm.
                 ("sql", "topic_listen") => cfg.capture = v,
                 ("sql", "topic_ignore") => {
-                    cfg.capture_ignore =
-                        v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+                    cfg.capture_ignore = v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        // A filter MQTT would refuse matches nothing; say so
+                        // once at load instead of ignoring nothing quietly.
+                        .filter(|f| match apkaudio_mqtt::TopicFilter::new(f) {
+                            Ok(_) => true,
+                            Err(e) => {
+                                eprintln!("🛑 [SQL] topic_ignore entry `{f}` is not an MQTT filter ({e:?}) — dropped");
+                                false
+                            }
+                        })
+                        .collect()
                 }
                 ("sql", "topic_publish") => cfg.topic_publish = v,
                 ("database", "vendor") => cfg.vendor = v,
@@ -289,30 +301,12 @@ pub fn status_only(topic: &str, payload: String) -> String {
     serde_json::Value::Object(kept).to_string()
 }
 
-/// MQTT topic-filter match — `+` for one level, `#` for the rest.
-///
-/// Written here rather than delegated to the broker because `capture_ignore` is
-/// a *local* exclusion applied to a single wildcard subscription. Unsubscribing
-/// the ignored trees at the broker is not the same thing: `APK.audio/#` and an
-/// unsubscribe of a subtree leaves the subtree subscribed, since MQTT has no
-/// negative filter.
-pub fn topic_matches(filter: &str, topic: &str) -> bool {
-    let f: Vec<&str> = filter.split('/').collect();
-    let t: Vec<&str> = topic.split('/').collect();
-    for (i, part) in f.iter().enumerate() {
-        if *part == "#" {
-            // `#` matches the parent level too, so `a/#` matches `a`.
-            return i <= t.len();
-        }
-        if i >= t.len() {
-            return false;
-        }
-        if *part != "+" && *part != t[i] {
-            return false;
-        }
-    }
-    f.len() == t.len()
-}
+/// MQTT topic-filter match — LIB.MQTT's §4.7 matcher (`apkaudio_mqtt`, tag
+/// `mqtt-v0.2.0`), not a private copy (audit 2026-10-30). Applied locally
+/// because `capture_ignore` is an exclusion on a single wildcard subscription:
+/// MQTT has no negative filter, so unsubscribing a subtree of `APK.audio/#`
+/// does nothing. Re-exported so `crate::agent::topic_matches` callers stay.
+pub use apkaudio_mqtt::topic_matches;
 
 /// How the capture stopped, for `bus_session.end_reason`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -543,29 +537,20 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
-/// `APK.audio/Gui/Sql` — the Protocols window's SQL panel tree.
-///
-/// ONE PLACE FOR IT (audit 2026-10-30 #2). contracts 0.2.0 has these builders
-/// (`topics::gui_sql_status`, `gui_sql_capture`, `gui_sql_wildcard`) but the
-/// SDK tag this crate and its image build from (`sdk-v0.5`) does not; these
-/// two functions carry the same names and output, so the move is a `use` once
-/// the next SDK tag is pinned.
-const GUI_SQL: &str = "APK.audio/Gui/Sql";
-
-/// `APK.audio/Gui/Sql/Status/{field}` — retained connection facts.
+/// `APK.audio/Gui/Sql/Status/{field}` — the contract's builder
+/// (`topics::gui_sql_status`, contracts 0.2.0 / sdk-v0.6). The fields are
+/// constants, so a refusal is a programming error.
 pub fn gui_sql_status(field: &str) -> String {
-    format!("{GUI_SQL}/Status/{field}")
+    apkaudio_contracts::topics::gui_sql_status(field).expect("a constant Gui/Sql/Status field")
 }
 
-/// `APK.audio/Gui/Sql/Capture/{field}` — retained capture counters.
+/// `APK.audio/Gui/Sql/Capture/{field}` — `topics::gui_sql_capture`.
 pub fn gui_sql_capture(field: &str) -> String {
-    format!("{GUI_SQL}/Capture/{field}")
+    apkaudio_contracts::topics::gui_sql_capture(field).expect("a constant Gui/Sql/Capture field")
 }
 
-/// `APK.audio/Gui/Sql/#` — the capture's own panel tree, never recorded.
-pub fn gui_sql_wildcard() -> String {
-    format!("{GUI_SQL}/#")
-}
+/// `APK.audio/Gui/Sql/#` — `topics::gui_sql_wildcard`, never recorded.
+pub use apkaudio_contracts::topics::gui_sql_wildcard;
 
 /// Retained, because the Protocols window must show the truth when it opens
 /// rather than when the next heartbeat happens to land.

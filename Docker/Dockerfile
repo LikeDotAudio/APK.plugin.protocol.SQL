@@ -1,7 +1,11 @@
+# syntax=docker/dockerfile:1
 # PLUGIN.SQL — the bus timeline capture image (`sql-capture`), run as
 # Broker-SqlCapture by PODS/POD.databus/DATABUS.Broker.MQTT's compose.
-#   docker build -t broker-sqlcapture:0.1.0 -t broker-sqlcapture:local \
-#       -f PODS/POD.THICK/PLUGINS/PLUGIN.SQL/Docker/Dockerfile PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC
+#   BuildKit only (RUN --mount=type=secret): build through compose (the broker
+#   stack's, or any compose file naming this Dockerfile with `secrets:`), or
+#   `docker buildx build --secret id=apk_deps_token,env=APK_DEPS_TOKEN
+#       -t broker-sqlcapture:0.1.0 -t broker-sqlcapture:local
+#       -f PODS/POD.THICK/PLUGINS/PLUGIN.SQL/Docker/Dockerfile PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC`
 #
 # THE RECIPE LIVES WITH THE SOURCE (audit 2026-10-30; it was the broker stack's
 # Docker/Dockerfile, which copied runner and contracts out of the checkout).
@@ -30,7 +34,20 @@ ENV CARGO_TARGET_DIR=/src/target
 
 COPY . ./
 
-RUN cargo build --release --locked --bin sql-capture
+# PRIVATE SIBLING: apkaudio-mqtt (LIB.MQTT, tag mqtt-v0.2.0) is a private
+# repository; the SDK is public. The token arrives as a BuildKit SECRET, never a
+# build arg, so it is in no layer and no image history — the same
+# APK_DEPS_TOKEN plugin CI uses. Compose:
+#   build: { secrets: [apk_deps_token] }   +   secrets: { apk_deps_token: { environment: APK_DEPS_TOKEN } }
+# By hand: APK_DEPS_TOKEN=$(gh auth token) docker buildx build --secret id=apk_deps_token,env=APK_DEPS_TOKEN …
+# Without it the fetch of LIB.MQTT fails with "failed to authenticate".
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+RUN --mount=type=secret,id=apk_deps_token,required=false \
+    if [ -s /run/secrets/apk_deps_token ]; then \
+      git config --global url."https://x-access-token:$(cat /run/secrets/apk_deps_token)@github.com/".insteadOf "https://github.com/"; \
+    fi \
+ && cargo build --release --locked --bin sql-capture \
+ && rm -f /root/.gitconfig
 
 # ---------- runtime ----------
 FROM debian:bookworm-slim AS runtime
