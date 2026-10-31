@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, the root of its own workspace (`SRC/Cargo.toml` `[workspace]`, `SRC/Cargo.lock`; PLAN-3406.01) — it takes `apk-plugin-runner` and `apkaudio-contracts` from APK.plugin.SDK (`sdk-v0.5`, git-sourced in `SRC/Cargo.lock`), patched back to `DISCOVERY.Engine/SRC/RUNNER` and the contracts inside the monorepo |
+| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, the root of its own workspace (`SRC/Cargo.toml` `[workspace]`, `SRC/Cargo.lock`; PLAN-3406.01) — it takes `apk-plugin-runner` and `apkaudio-contracts` from APK.plugin.SDK (`sdk-v0.7`; since 1d038a4 `SRC/Cargo.lock` records them as path packages, not the git tag — see below), patched back to `DISCOVERY.Engine/SRC/RUNNER` and the contracts inside the monorepo |
 | **Built by** | this repo's `Docker/Dockerfile`, context `SRC/` alone: `cargo build --release --locked --bin sql-capture` against the SDK tag, stages `SRC/config.ini` as `/app/config.ini`, `ENTRYPOINT ["sql-capture"]`; image `broker-sqlcapture:0.1.0` + `:local`. (The broker stack's compose switches its `sql-capture.build` to it — handoff to DATABUS.Broker.MQTT; until then its own Dockerfile still builds this SRC/.) It is **not** in the shared `apk-plugins:local` image's compose (`DISCOVERY.Engine/Docker/docker-compose.yml` does not include it) |
 | **Container** | `Broker-SqlCapture`, service `sql-capture` in the broker stack's compose, `restart: unless-stopped`, after `mosquitto` is healthy, `--config /app/config.ini`, broker `mqtt` by default |
 | **Writes to** | `APK_SQL_HOST` — compose default `sql-proxy:3306`, the Galera cluster of `PODS/POD.database/DATABASE.server.SQL` |
@@ -20,7 +20,7 @@ docker build -f ../Docker/Dockerfile .   # the image
 
 ## Not automated
 
-- CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.5` (standalone `cargo test` against the tag).
+- CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.7` (standalone `cargo test` against the tag).
 - Nothing tests against a live database; a bench run with `--env .env --seconds N` does that by hand.
 - Schema changes are applied by `DATABASE:schema:SQL` scripts, not by this binary.
 - Rebuilding the container after a change: `up-stack` of the broker stack (`DATABUS.Broker.MQTT`), by hand.
@@ -41,3 +41,4 @@ docker build -f ../Docker/Dockerfile .   # the image
 - **Image fetches the private sibling by secret** — `Docker/Dockerfile` takes `APK_DEPS_TOKEN` as a BuildKit secret (`apk_deps_token`, never a build arg; not in the image history — checked), so the broker compose must declare `build.secrets` (handoff). `Cargo.lock` is git-sourced at `sdk-v0.6` + `mqtt-v0.2.0`.
 
 Verified (repin wave): `cargo test` in the monorepo (33) and in a standalone copy against the tags (33); `docker compose build` of the image with the secret succeeds and `sql-capture --help` runs.
+- **SDK repinned to `sdk-v0.7`** (1d038a4) — `SRC/Cargo.toml` and `plugin-ci.yml` both at `sdk-v0.7`, the tag that ships `docker/plugin-volumes.yml`. Verified 2026-10-31: `git archive HEAD:SRC` alone, `cargo test` against GitHub — 33 pass. **Open:** the same commit committed the lock diff README says not to commit — the `source = "git+…?tag=sdk-v0.6#…"` lines of `apk-plugin-runner` and `apkaudio-contracts` were dropped, not moved to `sdk-v0.7` — so `cargo metadata --locked` on `git archive HEAD:SRC` refuses ("cannot update the lock file"), and the image's `cargo build --release --locked` fails the same way until the lock is regenerated outside the monorepo patch.
