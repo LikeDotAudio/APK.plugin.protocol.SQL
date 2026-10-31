@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::mariadb::{now_us, DatabaseConfig, Writer};
+use crate::mariadb::{now_us, DatabaseConfig, DbError, Writer};
 use crate::{Delta, DeltaEngine};
 
 /// What `config.ini` says. Never credentials — the orchestrator publishes that
@@ -47,8 +47,9 @@ impl Default for CaptureConfig {
             capture: "APK.audio/#".to_string(),
             capture_ignore: vec![
                 "APK.audio/System/Protocols/sql/#".to_string(),
-                "APK.audio/Gui/Sql/#".to_string(),
+                gui_sql_wildcard(),
                 "$SYS/#".to_string(),
+                MIRROR_IN.to_string(),
             ],
             topic_publish: "APK.audio/System/Protocols/sql/pub".to_string(),
             vendor: "mariadb".to_string(),
@@ -182,7 +183,7 @@ pub const WRITE_RETRY_WINDOW: Duration = Duration::from_secs(60);
 /// Each retry first asks whether the previous attempt in fact committed — a
 /// connection can die between the server's COMMIT and the client reading its
 /// OK — so a batch is never written twice and never dropped.
-fn flush_with_retry(writer: &mut Writer, pending: &[Delta]) -> Result<u64, mysql::Error> {
+fn flush_with_retry(writer: &mut Writer, pending: &[Delta]) -> Result<u64, DbError> {
     let started = Instant::now();
     let mut backoff = Duration::from_millis(250);
     let mut last_err = match writer.flush(pending) {
@@ -245,6 +246,15 @@ pub const NEVER_RECORDED: [&str; 4] = [
     "APK.audio/System/Protocols/+/Scan/#",
     "APK.audio/System/Gui/Discovered/#",
 ];
+
+/// THE MIRROR CONVENTION (audit #5). An agent that copies other agents'
+/// traffic to a side channel before parsing it publishes that copy at
+/// `APK.audio/{Agent}/monitor/in` — AUDIO.komand does, at the contract's
+/// `topics::komand_monitor("in")`. The capture already records every one of
+/// those messages at its source topic, so a mirror is never written. One
+/// filter covers every agent that follows the convention; no agent is named.
+/// `monitor/out` is the agent's OWN output and is recorded.
+pub const MIRROR_IN: &str = "APK.audio/+/monitor/in";
 
 /// Where discovery presence lives: `APK.audio/Discovery/{protocol}/{deviceId}`.
 /// Protocol and device are the topic path, so the payload needs neither.
@@ -533,6 +543,30 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+/// `APK.audio/Gui/Sql` — the Protocols window's SQL panel tree.
+///
+/// ONE PLACE FOR IT (audit 2026-10-30 #2). contracts 0.2.0 has these builders
+/// (`topics::gui_sql_status`, `gui_sql_capture`, `gui_sql_wildcard`) but the
+/// SDK tag this crate and its image build from (`sdk-v0.5`) does not; these
+/// two functions carry the same names and output, so the move is a `use` once
+/// the next SDK tag is pinned.
+const GUI_SQL: &str = "APK.audio/Gui/Sql";
+
+/// `APK.audio/Gui/Sql/Status/{field}` — retained connection facts.
+pub fn gui_sql_status(field: &str) -> String {
+    format!("{GUI_SQL}/Status/{field}")
+}
+
+/// `APK.audio/Gui/Sql/Capture/{field}` — retained capture counters.
+pub fn gui_sql_capture(field: &str) -> String {
+    format!("{GUI_SQL}/Capture/{field}")
+}
+
+/// `APK.audio/Gui/Sql/#` — the capture's own panel tree, never recorded.
+pub fn gui_sql_wildcard() -> String {
+    format!("{GUI_SQL}/#")
+}
+
 /// Retained, because the Protocols window must show the truth when it opens
 /// rather than when the next heartbeat happens to land.
 fn retain(client: &rumqttc::Client, topic: &str, payload: String) {
@@ -546,17 +580,17 @@ fn publish_status(
     session: &str,
     connected: bool,
 ) {
-    retain(client, "APK.audio/Gui/Sql/Status/Vendor", cfg.vendor.clone());
-    retain(client, "APK.audio/Gui/Sql/Status/Host", db.host.clone());
-    retain(client, "APK.audio/Gui/Sql/Status/Port", db.port.to_string());
-    retain(client, "APK.audio/Gui/Sql/Status/Database", db.database.clone());
+    retain(client, &gui_sql_status("Vendor"), cfg.vendor.clone());
+    retain(client, &gui_sql_status("Host"), db.host.clone());
+    retain(client, &gui_sql_status("Port"), db.port.to_string());
+    retain(client, &gui_sql_status("Database"), db.database.clone());
     retain(
         client,
-        "APK.audio/Gui/Sql/Status/Connected",
+        &gui_sql_status("Connected"),
         if connected { "connected".into() } else { String::from("closed") },
     );
-    retain(client, "APK.audio/Gui/Sql/Status/SessionGuid", session.to_string());
-    retain(client, "APK.audio/Gui/Sql/Status/Enable", cfg.enabled.to_string());
+    retain(client, &gui_sql_status("SessionGuid"), session.to_string());
+    retain(client, &gui_sql_status("Enable"), cfg.enabled.to_string());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -570,19 +604,19 @@ fn publish_capture(
     last_write_at: &str,
     recent: &[String],
 ) {
-    retain(client, "APK.audio/Gui/Sql/Capture/Observed", observed.to_string());
-    retain(client, "APK.audio/Gui/Sql/Capture/Written", written.to_string());
+    retain(client, &gui_sql_capture("Observed"), observed.to_string());
+    retain(client, &gui_sql_capture("Written"), written.to_string());
     // The ratio is the capture's whole argument for existing, so it is measured
     // and published rather than asserted in a comment.
     retain(
         client,
-        "APK.audio/Gui/Sql/Capture/Suppressed",
+        &gui_sql_capture("Suppressed"),
         observed.saturating_sub(written).to_string(),
     );
-    retain(client, "APK.audio/Gui/Sql/Capture/TopicsHeld", topics_held.to_string());
-    retain(client, "APK.audio/Gui/Sql/Capture/PendingBatch", pending.to_string());
-    retain(client, "APK.audio/Gui/Sql/Capture/LastWriteAt", last_write_at.to_string());
-    retain(client, "APK.audio/Gui/Sql/Capture/Recent", recent.join("\n"));
+    retain(client, &gui_sql_capture("TopicsHeld"), topics_held.to_string());
+    retain(client, &gui_sql_capture("PendingBatch"), pending.to_string());
+    retain(client, &gui_sql_capture("LastWriteAt"), last_write_at.to_string());
+    retain(client, &gui_sql_capture("Recent"), recent.join("\n"));
 
     let mut summary = HashMap::new();
     summary.insert("observed", serde_json::json!(observed));
@@ -677,15 +711,27 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_ini_ignores_the_komand_monitor_mirror() {
-        // `komand/monitor/in` is a byte copy of every APK.audio/Gui/# publish
-        // (APK:audio:komand/src/mqtt.rs), which this capture already records at
-        // its source topic.
+    fn the_shipped_ini_ignores_every_monitor_mirror() {
+        // `monitor/in` is a byte copy of every APK.audio/Gui/# publish (AUDIO.komand
+        // publishes it at contracts' `komand_monitor("in")`), which this capture
+        // already records at its source topic. The convention, not komand's name,
+        // is what the ini lists.
         let ini = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.ini");
         let cfg = CaptureConfig::from_ini(&ini);
-        assert!(cfg.ignored("APK.audio/System/Protocols/komand/monitor/in"));
-        assert!(!cfg.ignored("APK.audio/System/Protocols/komand/monitor/out"));
+        let komand_in = apkaudio_contracts::topics::komand_monitor("in").unwrap();
+        let komand_out = apkaudio_contracts::topics::komand_monitor("out").unwrap();
+        assert!(cfg.ignored(&komand_in), "{komand_in}");
+        assert!(!cfg.ignored(&komand_out), "{komand_out} is komand's own output");
+        assert!(cfg.ignored("APK.audio/AnyAgent/monitor/in"));
         assert!(cfg.ignored("APK.audio/System/Protocols/sql/pub"));
+        assert!(CaptureConfig::default().ignored(&komand_in), "the built-in default follows the convention too");
+    }
+
+    #[test]
+    fn the_gui_sql_builders_spell_the_panel_tree() {
+        assert_eq!(gui_sql_status("Vendor"), "APK.audio/Gui/Sql/Status/Vendor");
+        assert_eq!(gui_sql_capture("Recent"), "APK.audio/Gui/Sql/Capture/Recent");
+        assert!(topic_matches(&gui_sql_wildcard(), &gui_sql_capture("Observed")));
     }
 
     #[test]

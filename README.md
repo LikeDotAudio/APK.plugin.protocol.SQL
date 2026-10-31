@@ -4,9 +4,9 @@ SQL — the DataBus timeline delta capture: a row only when a topic value actual
 
 | | |
 |---|---|
-| **Recipe** | **no `Docker/` here, on purpose**: the container is `Broker-SqlCapture` (service `sql-capture`), built by `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/Dockerfile` (from this `SRC/`) and run by that stack's `docker-compose.yml` beside the broker — a second `Docker/` here would be a second container writing the same timeline |
+| **Recipe** | `Docker/Dockerfile` — the image recipe lives here (context `SRC/` alone, `cargo build --release --locked` against the SDK tag, `SRC/config.ini` staged at `/app/config.ini`, `ENTRYPOINT ["sql-capture"]`, tags `broker-sqlcapture:<version>` + `:local`). **No compose here, on purpose**: the one container is `Broker-SqlCapture` (service `sql-capture`) in `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/docker-compose.yml`, beside the broker — a second compose would be a second container writing the same timeline |
 | **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git) — crate `apkaudio-sql`, bin `sql-capture` (`SRC/src/bin/sql-capture.rs`); `SRC/config.ini` is staged into that image as `/app/config.ini` and passed with `--config` |
-| **Workspace** | its own — `SRC/Cargo.toml` carries `[workspace]` and `SRC/Cargo.lock` (PLAN-3406.01), so the broker image copies only this crate, `apk-plugin-runner` and the contracts. It takes `apk-plugin-runner` and `apkaudio-contracts` from APK.plugin.SDK by tag, so the repo builds on its own; in the monorepo they are patched back to `DISCOVERY.Engine/SRC/RUNNER` and the contracts (a generated, locally excluded `SRC/.cargo/config.toml` when cargo runs in `SRC/` — `.apk.scripts/plugin_standalone.py --apply` writes it — `--config patch…` in the broker image). The orchestrator neither links nor runs it (PLAN-3316.01, 2026-09-27) |
+| **Workspace** | its own — `SRC/Cargo.toml` carries `[workspace]` and `SRC/Cargo.lock` (PLAN-3406.01), so the image needs only `SRC/`. It takes `apk-plugin-runner` and `apkaudio-contracts` from APK.plugin.SDK by tag `sdk-v0.5`, and the committed `SRC/Cargo.lock` records them as that git tag — it is the image's lock. In the monorepo a generated, locally excluded `SRC/.cargo/config.toml` (`.apk.scripts/plugin_standalone.py --apply`) patches them back to `DISCOVERY.Engine/SRC/RUNNER` and the contracts; cargo then rewrites the two lock entries to path packages — **do not commit that diff** (`git checkout SRC/Cargo.lock`). The orchestrator neither links nor runs it (PLAN-3316.01, 2026-09-27) |
 | **Runner** | without `--seconds`, `sql-capture` runs its capture as the one agent of `apk_plugin_runner::serve`, so the runner publishes `config.ini` retained, holds the last will, ticks telemetry and answers `APK.audio/System/Protocols/sql/outgoing/selftest_run` |
 | **Talks to** | the broker (`--host`, compose default `mqtt` = Storage-Broker), and the database named by `APK_SQL_HOST` — compose default `sql-proxy:3306`, the Galera cluster of `PODS/POD.database/DATABASE.server.SQL` |
 
@@ -16,7 +16,9 @@ Hosting is a compose fact, not a directory fact: the crate is a plugin like the 
 
 ```bash
 # From PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC (its own workspace root):
-cargo test --locked                              # the DeltaEngine, config parsing, self test — no database
+cargo test                                       # 36 tests: DeltaEngine, config, the schema contract, self test — no database
+# The image, from SRC/ alone (what CI and the broker stack build):
+docker build -t broker-sqlcapture:local -f ../Docker/Dockerfile .
 cargo run --bin sql-capture -- --help
 # A bounded bench run against a real database (prints a summary, no runner):
 cargo run --bin sql-capture -- --env .env --seconds 30
@@ -50,8 +52,8 @@ A missing credential is named and the process exits 1 (`DatabaseConfig::from_env
 | Topic | Kept? | What |
 |---|---|---|
 | `APK.audio/#` (minus the ignore list) | — | subscribed |
-| `APK.audio/Gui/Sql/Status/{Vendor,Host,Port,Database,SessionGuid,Enable}` | retained | where the capture is pointed (from the environment) |
-| `APK.audio/Gui/Sql/Capture/{Observed,Written,TopicsHeld,PendingBatch,LastWriteAt,Recent}` | retained | live counters for the Protocols window |
+| `APK.audio/Gui/Sql/Status/{Vendor,Host,Port,Database,Connected,SessionGuid,Enable}` (`gui_sql_status`) | retained | where the capture is pointed (from the environment) |
+| `APK.audio/Gui/Sql/Capture/{Observed,Written,Suppressed,TopicsHeld,PendingBatch,LastWriteAt,Recent}` (`gui_sql_capture`) | retained | live counters for the Protocols window |
 | `APK.audio/System/Protocols/sql/pub` | retained | the counters as one JSON |
 | `APK.audio/System/Protocols/sql/config`, `/incoming/…`, `/outgoing/selftest[_run]` | per the runner | `apk-plugin-runner` |
 
@@ -75,7 +77,7 @@ are refused in code (`NEVER_RECORDED`), whatever `topic_ignore` says.
   a database (`SRC/src/lib.rs` tests).
 - **Identity is minted here, not by the database** — a GUID (UUID v7), so the same delta in every mirror carries
   the same id (`SRC/src/lib.rs`).
-- **Do not record yourself, and do not record what is derived.** Its own status trees, the komand mirror,
+- **Do not record yourself, and do not record what is derived.** Its own status trees, every `APK.audio/+/monitor/in` mirror (the convention: an agent's copy of other traffic),
   Discovered tables and the census are ignored; meters and device/scan trees are refused in code
   (`SRC/config.ini` `topic_ignore`, `NEVER_RECORDED`).
 - **No secret in anything published.** `config.ini` is retained on the bus, so credentials are environment only

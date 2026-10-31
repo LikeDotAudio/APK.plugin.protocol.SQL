@@ -27,6 +27,65 @@ use std::collections::{BTreeMap, HashMap};
 use mysql::prelude::*;
 use mysql::{params, Conn, Opts, OptsBuilder, Transaction, TxOpts};
 
+/// The writer's error. `mysql::Error` stays behind this adapter: the capture
+/// loop (agent.rs) only needs to print it and retry, so it never names the
+/// vendor crate (audit 2026-10-30 #3). A second writer (postgres, mssql) wraps
+/// its own driver's error here and the agent does not change.
+#[derive(Debug)]
+pub struct DbError(mysql::Error);
+
+impl std::fmt::Display for DbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for DbError {}
+
+impl From<mysql::Error> for DbError {
+    fn from(e: mysql::Error) -> Self {
+        DbError(e)
+    }
+}
+
+/// What every public [`Writer`] call returns.
+pub type DbResult<T> = Result<T, DbError>;
+
+/// THE COLUMNS THIS WRITER NAMES, per table — one list each, used to build the
+/// SQL below and checked against the vendored DDL (`SRC/schema/`) by
+/// `tests::every_column_written_exists_in_the_schema` (audit #1). The schema
+/// is owned by NODE.BareMetal `DATABASE:schema:SQL`; a column renamed there
+/// fails `cargo test` here, not the capture at run time.
+pub const SESSION_INSERT: &[&str] =
+    &["session_guid", "listener", "vendor", "broker_host", "broker_port", "bus", "started_at", "heartbeat_at"];
+/// `bus_session` columns the heartbeat and the close UPDATE.
+pub const SESSION_UPDATE: &[&str] = &["heartbeat_at", "ended_at", "end_reason", "session_guid"];
+pub const IDENTITY_INSERT: &[&str] = &["guid", "type_guid", "created_at"];
+pub const TOPIC_INSERT: &[&str] = &[
+    "topic_guid", "parent_guid", "segment", "path", "path_hash", "depth",
+    "is_leaf", "value_type_guid", "first_seen_at", "last_seen_at", "delta_count",
+];
+pub const DELTA_INSERT: &[&str] = &[
+    "delta_guid", "session_guid", "topic_guid", "observed_at", "prev_value", "value",
+    "value_num", "value_json", "value_type_guid", "value_hash", "held_us", "qos", "retained", "bus",
+];
+pub const TYPE_INSERT: &[&str] = &["type_guid", "parent_guid", "slug", "name", "depth", "materialised_path"];
+
+/// Every (table, columns) pair above — what the schema test walks.
+pub const WRITTEN: &[(&str, &[&str])] = &[
+    ("bus_session", SESSION_INSERT),
+    ("bus_session", SESSION_UPDATE),
+    ("bus_identity", IDENTITY_INSERT),
+    ("bus_topic", TOPIC_INSERT),
+    ("bus_delta", DELTA_INSERT),
+    ("bus_type", TYPE_INSERT),
+];
+
+/// `a, b, c` — a column list for an INSERT.
+fn cols(c: &[&str]) -> String {
+    c.join(", ")
+}
+
 /// Rows per statement. Multi-row inserts are bounded by `max_allowed_packet`,
 /// which on shared hosting is whatever the host decided it is; a hundred rows
 /// of bus payload sits far inside the smallest value seen in the wild.
@@ -170,7 +229,7 @@ impl Writer {
         broker_host: &str,
         broker_port: u16,
         bus: &str,
-    ) -> mysql::Result<Writer> {
+    ) -> DbResult<Writer> {
         let opts: Opts = OptsBuilder::new()
             .ip_or_hostname(Some(db.host.clone()))
             .tcp_port(db.port)
@@ -187,9 +246,10 @@ impl Writer {
         let mut tx = conn.start_transaction(TxOpts::default())?;
         insert_identity(&mut tx, session_guid, types.get("session"), now)?;
         tx.exec_drop(
-            "INSERT INTO bus_session \
-             (session_guid, listener, vendor, broker_host, broker_port, bus, started_at, heartbeat_at) \
-             VALUES (:g, :l, 'mariadb', :bh, :bp, :bus, :t, :t)",
+            format!(
+                "INSERT INTO bus_session ({}) VALUES (:g, :l, 'mariadb', :bh, :bp, :bus, :t, :t)",
+                cols(SESSION_INSERT)
+            ),
             params! {
                 "g" => session_guid.to_vec(),
                 "l" => listener,
@@ -236,7 +296,7 @@ impl Writer {
     /// exist, so every retry would fail its foreign key. The GUIDs this call
     /// added are therefore removed again on any error, and the batch can be
     /// retried as it stands.
-    pub fn flush(&mut self, batch: &[Delta]) -> mysql::Result<u64> {
+    pub fn flush(&mut self, batch: &[Delta]) -> DbResult<u64> {
         let mut added: Vec<[u8; 32]> = Vec::new();
         let result = self.flush_once(batch, &mut added);
         if result.is_err() {
@@ -244,13 +304,13 @@ impl Writer {
                 self.topics.remove(hash);
             }
         }
-        result
+        Ok(result?)
     }
 
     /// Open a new connection for this same session. The session row, the type
     /// tree and every committed topic are already in the database, so nothing
     /// else has to be redone.
-    pub fn reconnect(&mut self) -> mysql::Result<()> {
+    pub fn reconnect(&mut self) -> DbResult<()> {
         self.conn = Conn::new(self.opts.clone())?;
         Ok(())
     }
@@ -261,7 +321,7 @@ impl Writer {
     /// read the OK. Retrying that batch would be refused on its primary keys.
     /// A transaction is atomic and every delta GUID is minted here, so one
     /// lookup of one GUID from the batch answers for all of it.
-    pub fn batch_committed(&mut self, batch: &[Delta]) -> mysql::Result<bool> {
+    pub fn batch_committed(&mut self, batch: &[Delta]) -> DbResult<bool> {
         let writable: Vec<&Delta> = batch.iter().filter(|d| !d.segments.is_empty()).collect();
         let Some(first) = writable.first() else { return Ok(true) };
         let found: Option<u8> = self.conn.exec_first(
@@ -363,17 +423,16 @@ impl Writer {
                 }
                 tx.exec_drop(
                     format!(
-                        "INSERT INTO bus_identity (guid, type_guid, created_at) VALUES {}",
-                        tuples(chunk.len(), 3)
+                        "INSERT INTO bus_identity ({}) VALUES {}",
+                        cols(IDENTITY_INSERT),
+                        tuples(chunk.len(), IDENTITY_INSERT.len())
                     ),
                     mysql::Params::Positional(idents),
                 )?;
                 tx.exec_drop(
                     format!(
-                        "INSERT INTO bus_topic \
-                         (topic_guid, parent_guid, segment, path, path_hash, depth, \
-                          is_leaf, value_type_guid, first_seen_at, last_seen_at, delta_count) \
-                         VALUES {}",
+                        "INSERT INTO bus_topic ({}) VALUES {}",
+                        cols(TOPIC_INSERT),
                         tuples_with(
                             chunk.len(),
                             &["?", "?", "?", "?", "?", "?", "0", "NULL", "?", "?", "0"]
@@ -444,18 +503,17 @@ impl Writer {
             }
             tx.exec_drop(
                 format!(
-                    "INSERT INTO bus_identity (guid, type_guid, created_at) VALUES {}",
-                    tuples(chunk.len(), 3)
+                    "INSERT INTO bus_identity ({}) VALUES {}",
+                    cols(IDENTITY_INSERT),
+                    tuples(chunk.len(), IDENTITY_INSERT.len())
                 ),
                 mysql::Params::Positional(idents),
             )?;
             tx.exec_drop(
                 format!(
-                    "INSERT INTO bus_delta \
-                     (delta_guid, session_guid, topic_guid, observed_at, prev_value, value, \
-                      value_num, value_json, value_type_guid, value_hash, held_us, qos, retained, bus) \
-                     VALUES {}",
-                    tuples(chunk.len(), 14)
+                    "INSERT INTO bus_delta ({}) VALUES {}",
+                    cols(DELTA_INSERT),
+                    tuples(chunk.len(), DELTA_INSERT.len())
                 ),
                 mysql::Params::Positional(deltas),
             )?;
@@ -491,15 +549,14 @@ impl Writer {
             }
             tx.exec_drop(
                 format!(
-                    "INSERT INTO bus_topic \
-                     (topic_guid, parent_guid, segment, path, path_hash, depth, \
-                      is_leaf, value_type_guid, first_seen_at, last_seen_at, delta_count) \
+                    "INSERT INTO bus_topic ({}) \
                      VALUES {} \
                      ON DUPLICATE KEY UPDATE \
                        is_leaf = 1, \
                        value_type_guid = VALUES(value_type_guid), \
                        last_seen_at = GREATEST(last_seen_at, VALUES(last_seen_at)), \
                        delta_count = delta_count + VALUES(delta_count)",
+                    cols(TOPIC_INSERT),
                     tuples_with(
                         chunk.len(),
                         &["?", "?", "?", "?", "?", "?", "1", "?", "?", "?", "?"]
@@ -522,34 +579,34 @@ impl Writer {
     /// reads `DATETIME` in the *session* time zone. Rows are written UTC, and a
     /// connection landing on a host set to anything else would seed every hold
     /// time off by the offset.
-    pub fn last_seen(&mut self) -> mysql::Result<Vec<(String, String, i64)>> {
-        self.conn.query_map(
+    pub fn last_seen(&mut self) -> DbResult<Vec<(String, String, i64)>> {
+        Ok(self.conn.query_map(
             "SELECT topic, COALESCE(value, ''), \
                     TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00.000000', observed_at) \
              FROM bus_now",
             |(topic, value, at): (String, String, i64)| (topic, value, at),
-        )
+        )?)
     }
 
     /// Beat the session. A session whose heartbeat stopped with no `ended_at`
     /// was killed rather than closed, and the range after it is "we were not
     /// watching" — never "the bench was quiet".
-    pub fn heartbeat(&mut self) -> mysql::Result<()> {
-        self.conn.exec_drop(
+    pub fn heartbeat(&mut self) -> DbResult<()> {
+        Ok(self.conn.exec_drop(
             "UPDATE bus_session SET heartbeat_at = :t WHERE session_guid = :g",
             params! { "t" => datetime6(now_us()), "g" => self.session_guid.to_vec() },
-        )
+        )?)
     }
 
     /// Close the session with a stated reason, so the gap after it reads as
     /// deliberate.
-    pub fn close(&mut self, reason: &str) -> mysql::Result<()> {
+    pub fn close(&mut self, reason: &str) -> DbResult<()> {
         let t = datetime6(now_us());
-        self.conn.exec_drop(
+        Ok(self.conn.exec_drop(
             "UPDATE bus_session SET ended_at = :t, heartbeat_at = :t, end_reason = :r \
              WHERE session_guid = :g",
             params! { "t" => t, "r" => reason, "g" => self.session_guid.to_vec() },
-        )
+        )?)
     }
 }
 
@@ -566,9 +623,7 @@ fn ensure_type_tree(conn: &mut Conn) -> mysql::Result<TypeIds> {
                 let g = new_guid();
                 let parent = parent_path.map(|p| by_path[p].to_vec());
                 conn.exec_drop(
-                    "INSERT INTO bus_type \
-                     (type_guid, parent_guid, slug, name, depth, materialised_path) \
-                     VALUES (:g, :p, :s, :n, :d, :path)",
+                    format!("INSERT INTO bus_type ({}) VALUES (:g, :p, :s, :n, :d, :path)", cols(TYPE_INSERT)),
                     params! {
                         "g" => g.to_vec(), "p" => parent, "s" => *slug,
                         "n" => *name, "d" => *depth, "path" => *path,
@@ -590,7 +645,7 @@ fn insert_identity(
     at_us: i64,
 ) -> mysql::Result<()> {
     tx.exec_drop(
-        "INSERT INTO bus_identity (guid, type_guid, created_at) VALUES (:g, :t, :at)",
+        format!("INSERT INTO bus_identity ({}) VALUES (:g, :t, :at)", cols(IDENTITY_INSERT)),
         params! { "g" => guid.to_vec(), "t" => type_guid.to_vec(), "at" => datetime6(at_us) },
     )
 }
@@ -655,6 +710,72 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The DDL this writer targets, vendored from NODE.BareMetal (see
+    /// `SRC/schema/README.md`) so the check runs wherever the crate builds.
+    const SCHEMA: &str = include_str!("../schema/delta-capture.mariadb.sql");
+
+    /// Column names per `CREATE TABLE` in a DDL file: the first lower-case word
+    /// of each line inside the table body. Keys and constraints are upper case.
+    fn ddl_columns(ddl: &str) -> HashMap<String, Vec<String>> {
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        let mut current: Option<String> = None;
+        for line in ddl.lines() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("CREATE TABLE IF NOT EXISTS ") {
+                let name = rest.split(|c: char| c == ' ' || c == '(').next().unwrap_or("").to_string();
+                out.entry(name.clone()).or_default();
+                current = Some(name);
+                continue;
+            }
+            if t.starts_with(')') {
+                current = None;
+                continue;
+            }
+            let Some(table) = &current else { continue };
+            let word: String = t.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_').collect();
+            if !word.is_empty() && t[word.len()..].starts_with(char::is_whitespace) {
+                out.get_mut(table).unwrap().push(word);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_column_written_exists_in_the_schema() {
+        let ddl = ddl_columns(SCHEMA);
+        for (table, columns) in WRITTEN {
+            let have = ddl.get(*table).unwrap_or_else(|| panic!("the schema has no table {table}"));
+            for c in *columns {
+                assert!(have.iter().any(|h| h == c), "{table}.{c} is written by mariadb.rs but not in the schema; have {have:?}");
+            }
+        }
+        // `last_seen` reads the view, not a table.
+        assert!(SCHEMA.contains("CREATE OR REPLACE VIEW bus_now"), "bus_now view is gone");
+    }
+
+    #[test]
+    fn the_column_parser_reads_the_tables() {
+        let ddl = ddl_columns(SCHEMA);
+        assert!(ddl["bus_delta"].contains(&"value_hash".to_string()));
+        assert!(!ddl["bus_delta"].iter().any(|c| c == "primary"), "keys are not columns");
+        assert_eq!(ddl.len(), 5, "bus_type, bus_identity, bus_session, bus_topic, bus_delta: {:?}", ddl.keys());
+    }
+
+    /// In the monorepo the owner's file is beside us; the copy must be it.
+    #[test]
+    fn the_vendored_schema_is_the_owners() {
+        let owner = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/delta-capture.mariadb.sql");
+        match std::fs::read_to_string(&owner) {
+            Ok(text) => assert!(
+                text == SCHEMA,
+                "{} changed; re-copy it to SRC/schema/ and re-run (the schema test reads the copy)",
+                owner.display()
+            ),
+            Err(_) => eprintln!("no NODE.BareMetal beside this crate -- the vendored copy stands alone"),
+        }
+    }
 
     #[test]
     fn datetime6_matches_the_fixture_instant() {

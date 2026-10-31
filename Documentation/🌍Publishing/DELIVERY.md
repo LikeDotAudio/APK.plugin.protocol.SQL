@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, the root of its own workspace (`SRC/Cargo.toml` `[workspace]`, `SRC/Cargo.lock`; PLAN-3406.01) — it takes `apk-plugin-runner` and `apkaudio-contracts` from APK.plugin.SDK (`sdk-v0.1`), patched back to `DISCOVERY.Engine/SRC/RUNNER` and the contracts inside the monorepo |
-| **Built by** | `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/Dockerfile`: copies only the contracts, the runner (plus the plugin workspace's root manifest, for the runner's inherited edition) and this crate, `cargo build --release --locked --bin sql-capture`, stages `SRC/config.ini` as `/app/config.ini`; image `broker-sqlcapture:local`. It is **not** in the shared `apk-plugins:local` image's compose (`DISCOVERY.Engine/Docker/docker-compose.yml` does not include it) |
+| **Source** | this repo, https://github.com/LikeDotAudio/APK.plugin.protocol.SQL.git, submodule at `PODS/POD.THICK/PLUGINS/PLUGIN.SQL`; crate `apkaudio-sql`, the root of its own workspace (`SRC/Cargo.toml` `[workspace]`, `SRC/Cargo.lock`; PLAN-3406.01) — it takes `apk-plugin-runner` and `apkaudio-contracts` from APK.plugin.SDK (`sdk-v0.5`, git-sourced in `SRC/Cargo.lock`), patched back to `DISCOVERY.Engine/SRC/RUNNER` and the contracts inside the monorepo |
+| **Built by** | this repo's `Docker/Dockerfile`, context `SRC/` alone: `cargo build --release --locked --bin sql-capture` against the SDK tag, stages `SRC/config.ini` as `/app/config.ini`, `ENTRYPOINT ["sql-capture"]`; image `broker-sqlcapture:0.1.0` + `:local`. (The broker stack's compose switches its `sql-capture.build` to it — handoff to DATABUS.Broker.MQTT; until then its own Dockerfile still builds this SRC/.) It is **not** in the shared `apk-plugins:local` image's compose (`DISCOVERY.Engine/Docker/docker-compose.yml` does not include it) |
 | **Container** | `Broker-SqlCapture`, service `sql-capture` in the broker stack's compose, `restart: unless-stopped`, after `mosquitto` is healthy, `--config /app/config.ini`, broker `mqtt` by default |
 | **Writes to** | `APK_SQL_HOST` — compose default `sql-proxy:3306`, the Galera cluster of `PODS/POD.database/DATABASE.server.SQL` |
 | **Live URL** | none; it serves no page. Its output is rows and retained topics |
@@ -12,15 +12,26 @@
 
 ```bash
 cd PODS/POD.THICK/PLUGINS/PLUGIN.SQL/SRC
-cargo test --locked               # 29 tests: DeltaEngine, ini parsing, vendor refusal, self test — no database
+cargo test                        # 36 tests: DeltaEngine, ini parsing, vendor refusal, schema contract, self test — no database
+docker build -f ../Docker/Dockerfile .   # the image
 ```
 
 `Documentation/🧩Manual and Artifacts/SMOKE.md` is written by `.apk.scripts/smoke.py` (checks the repo is pushed).
 
 ## Not automated
 
-- No CI workflow in this repo; nothing runs the tests on push.
+- CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.5` (standalone `cargo test` against the tag).
 - Nothing tests against a live database; a bench run with `--env .env --seconds N` does that by hand.
 - Schema changes are applied by `DATABASE:schema:SQL` scripts, not by this binary.
 - Rebuilding the container after a change: `up-stack` of the broker stack (`DATABUS.Broker.MQTT`), by hand.
 - Pushing and bumping the root pointer: `.apk.scripts/deploy_all.py`, by hand.
+
+## Delivered from the 2026-10-30 audit
+
+- **Schema contract test** — every column `src/mariadb.rs` writes is declared once (`SESSION_INSERT`, `SESSION_UPDATE`, `IDENTITY_INSERT`, `TOPIC_INSERT`, `DELTA_INSERT`, `TYPE_INSERT`, walked by `WRITTEN`) and the SQL is built from those lists; `every_column_written_exists_in_the_schema` checks them against the mariadb DDL, vendored read-only at `SRC/schema/delta-capture.mariadb.sql` (owner NODE.BareMetal `DATABASE:schema:SQL`), and `the_vendored_schema_is_the_owners` fails in the monorepo when the copy drifts. Runs in `cargo test` and so in plugin CI. Verified: 36 pass (monorepo), 36 pass in a standalone copy against `sdk-v0.5`.
+- **`mysql::Error` behind the writer** — `mariadb::DbError` (+ `DbResult`); every public `Writer` call returns it and `agent.rs` `flush_with_retry` names `DbError`, not the vendor crate.
+- **Mirror convention instead of naming komand** — `topic_ignore` lists `APK.audio/+/monitor/in` (and the built-in default carries `MIRROR_IN`): any agent's copy of other traffic at `APK.audio/{Agent}/monitor/in` is not recorded; `monitor/out` is. This also fixes a live miss: AUDIO.komand moved its mirror to the contract's `komand_monitor("in")` = `APK.audio/Komand/monitor/in`, which the old literal `…/System/Protocols/komand/monitor/in` no longer ignored. Test `the_shipped_ini_ignores_every_monitor_mirror` builds both komand topics from the contract.
+- **Own the sql-capture image** (W06 handoff) — `Docker/Dockerfile`, context `SRC/` alone, `--locked` against `sdk-v0.5`; `SRC/Cargo.lock` regenerated so `apk-plugin-runner`/`apkaudio-contracts` are `git+…?tag=sdk-v0.5#f887018`; `SRC/.dockerignore`. Verified with `docker build -f Docker/Dockerfile SRC`. Part of the DataBus broker app (container `Broker-SqlCapture`); the broker compose switching to it is DATABUS.Broker.MQTT's change (handoff filed).
+- **CI pinned** — `.github/workflows/ci.yml` → `plugin-ci.yml@sdk-v0.5`.
+- **Gui/Sql topics in one place** (partial) — the 15 `APK.audio/Gui/Sql/…` literals are now `gui_sql_status`/`gui_sql_capture`/`gui_sql_wildcard` in `agent.rs`, the same names and output as contracts 0.2.0's builders; the switch to `apkaudio_contracts::topics` waits on the next SDK tag (see the audit).
+- **RP-09 tick each capture turn / RP-07 discovery filter from the contract** (from the SDK/contracts audit) — already delivered by commit 5f9d736; nothing further.

@@ -32,10 +32,10 @@ agent::run_capture_agent (SRC/src/agent.rs)
 | File | Owns |
 |---|---|
 | `SRC/src/lib.rs` | `DeltaEngine` (hash compare, previous value, UUIDv7), `ValueType::classify`, `split_topic` |
-| `SRC/src/agent.rs` | `CaptureConfig`, `WRITERS`, `NEVER_RECORDED`, `topic_matches`, the capture loop, retry |
+| `SRC/src/agent.rs` | `CaptureConfig`, `WRITERS`, `NEVER_RECORDED`, `MIRROR_IN`, `gui_sql_status`/`gui_sql_capture`, `topic_matches`, the capture loop, retry (on `DbError`, never `mysql::Error`) |
 | `SRC/src/mariadb.rs` | `DatabaseConfig::from_env`, `Writer` (session, identity, topic, delta, type rows; heartbeat) |
 | `SRC/src/self_test.rs` | `Depth::Own` checks: landing spots build, config section, filter matching, topic split |
 | `SRC/config.ini` | `[sql]` topics, `[database]` vendor and batching |
 
 The schema it writes (`bus_session`, `bus_identity`, `bus_topic`, `bus_delta`, `bus_type`) is
-`PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/delta-capture.mariadb.sql`.
+`PODS/POD.THICK/NODE.BareMetal/SRC/Core/DATABASE:schema:SQL/schema/delta-capture.mariadb.sql`, owned there and vendored read-only at `SRC/schema/delta-capture.mariadb.sql`. `src/mariadb.rs` names every column it writes once (`SESSION_INSERT`, `TOPIC_INSERT`, `DELTA_INSERT`, … in `WRITTEN`) and builds its SQL from those lists; `every_column_written_exists_in_the_schema` checks them against the vendored DDL and `the_vendored_schema_is_the_owners` fails in the monorepo when the copy drifts. The writer's errors are `mariadb::DbError`, so `mysql` stays behind the adapter. The image recipe is `Docker/Dockerfile` (context `SRC/`).
