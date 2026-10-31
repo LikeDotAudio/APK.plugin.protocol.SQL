@@ -20,6 +20,8 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use apk_plugin_runner::session::{self, Session};
+
 use crate::mariadb::{now_us, DatabaseConfig, DbError, Writer};
 use crate::{Delta, DeltaEngine};
 
@@ -313,7 +315,8 @@ pub use apkaudio_mqtt::topic_matches;
 pub enum EndReason {
     /// A bounded run reached its duration — `--seconds`.
     DurationElapsed,
-    /// The broker connection ended or errored.
+    /// The broker reader ended. An error no longer ends it — the session
+    /// reconnects, paced by broker_backoff — so this is a reader that stopped.
     BrokerLost,
     /// The database refused a write.
     WriteFailed,
@@ -352,48 +355,65 @@ pub fn run_capture_agent(
     bus: &str,
     run_for: Option<Duration>,
 ) -> Result<RunReport, String> {
-    let mut writer = Writer::open(db, "apkaudio-sql", mqtt_host, mqtt_port, bus)
+    // The listener `bus_session` records: this crate, by its own name.
+    let mut writer = Writer::open(db, env!("CARGO_PKG_NAME"), mqtt_host, mqtt_port, bus)
         .map_err(|e| format!("cannot open the capture session: {e}"))?;
     let session = writer.session_guid_hex();
     println!("🗄️  [SQL] session {session} open on {}@{}:{}", db.database, db.host, db.port);
 
-    let mut opts = rumqttc::MqttOptions::new("apkaudio-sql", mqtt_host, mqtt_port);
-    opts.set_keep_alive(Duration::from_secs(20));
-    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
-        opts.set_credentials(username, password);
-    }
-    // The retained tree arrives in one burst the moment the subscription lands,
-    // so the inbound channel must be able to hold a bench's worth of topics
-    // rather than a conversational trickle.
-    opts.set_max_packet_size(1024 * 1024, 1024 * 1024);
-    let (client, mut connection) = rumqttc::Client::new(opts, 1024);
+    // THE RUNNER'S SESSION (PLAN-3428.01, RP-08): a client id unique per node
+    // and process — the fixed `apkaudio-sql` let a second capture on the same
+    // broker kick the first off for ever — the house credentials, and a
+    // reconnect paced by broker_backoff instead of a reader that gave up on
+    // the first error. The retained tree arrives in one burst the moment the
+    // subscription lands, so the queue and the packet ceiling hold a bench's
+    // worth of topics rather than a conversational trickle.
+    let (client, mut connection) = Session::new(crate::self_test::MODULE, "capture")
+        .to(mqtt_host, mqtt_port)
+        .keep_alive(Duration::from_secs(20))
+        .max_packet(1024 * 1024)
+        .capacity(1024)
+        .connect();
 
     let (tx, rx) = mpsc::channel::<(String, String, u8, bool)>();
-    let pump = std::thread::spawn(move || {
-        for event in connection.iter() {
-            match event {
-                Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
-                    // Lossy on purpose: a binary payload is still a change, and
-                    // dropping it would make the timeline claim a topic held
-                    // steady while it was in fact moving.
-                    let payload = String::from_utf8_lossy(&p.payload).to_string();
-                    if tx.send((p.topic, payload, p.qos as u8, p.retain)).is_err() {
-                        return; // capture loop is gone
+    let pump = {
+        let client = client.clone();
+        let filter = cfg.capture.clone();
+        std::thread::spawn(move || {
+            for event in session::paced("sql:capture", &mut connection) {
+                match event {
+                    // EVERY CONNACK SUBSCRIBES: a clean session forgets its
+                    // subscriptions, so a reconnect without this would capture
+                    // nothing while looking connected. QoS 0 — a delta capture
+                    // that applies backpressure to the broker degrades the
+                    // bench it exists to observe; missing a message under
+                    // overload is the better failure, and `bus_session`
+                    // records that the window was covered. `try_` because
+                    // this thread is the one that drains the queue.
+                    rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) => {
+                        match client.try_subscribe(filter.as_str(), rumqttc::QoS::AtMostOnce) {
+                            Ok(()) => println!("👂 [SQL] subscribed {filter}"),
+                            Err(e) => eprintln!("⚠️  [SQL] cannot subscribe to {filter}: {e}"),
+                        }
                     }
+                    rumqttc::Event::Incoming(rumqttc::Packet::Publish(p)) => {
+                        // Lossy on purpose: a binary payload is still a change,
+                        // and dropping it would make the timeline claim a topic
+                        // held steady while it was in fact moving.
+                        let payload = String::from_utf8_lossy(&p.payload).to_string();
+                        if tx.send((p.topic, payload, p.qos as u8, p.retain)).is_err() {
+                            return; // capture loop is gone
+                        }
+                    }
+                    // Our own DISCONNECT, at the end of a bounded run: done,
+                    // or the paced reader would reconnect for ever.
+                    rumqttc::Event::Outgoing(rumqttc::Outgoing::Disconnect) => return,
+                    _ => {}
                 }
-                Ok(_) => {}
-                Err(_) => return,
             }
-        }
-    });
-
-    // QoS 0. A delta capture that applies backpressure to the broker degrades
-    // the bench it exists to observe; missing a message under overload is the
-    // better failure, and `bus_session` records that the window was covered.
-    client
-        .subscribe(&cfg.capture, rumqttc::QoS::AtMostOnce)
-        .map_err(|e| format!("cannot subscribe to {}: {e}", cfg.capture))?;
-    println!("👂 [SQL] subscribed {} (ignoring {})", cfg.capture, cfg.capture_ignore.join(", "));
+        })
+    };
+    println!("👂 [SQL] capturing {} (ignoring {})", cfg.capture, cfg.capture_ignore.join(", "));
 
     publish_status(&client, cfg, db, &session, true);
 
