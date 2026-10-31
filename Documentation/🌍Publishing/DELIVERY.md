@@ -26,6 +26,12 @@ docker build -f ../Docker/Dockerfile .   # the image
 - Rebuilding the container after a change: `up-stack` of the broker stack (`DATABUS.Broker.MQTT`), by hand.
 - Pushing and bumping the root pointer: `.apk.scripts/deploy_all.py`, by hand.
 
+## Delivered 2026-10-31: portable file names (no `:` `|` or case twins)
+
+- The monorepo now checks out on Windows and macOS: no tracked name holds `<>:"|?*`, a trailing dot or space, a device name or a case-only twin. Colon folders became dot folders (the POD.x convention).
+- The schema now lives at NODE.BareMetal `SRC/Core/DATABASE.schema.SQL/`; the `mariadb.rs` contract test's path join, `config.ini` and the docs follow.
+- Verified: `cargo test` in `SRC/` (33 passed).
+
 ## Delivered from the 2026-10-30 audit
 
 - **Schema contract test** — every column `src/mariadb.rs` writes is declared once (`SESSION_INSERT`, `SESSION_UPDATE`, `IDENTITY_INSERT`, `TOPIC_INSERT`, `DELTA_INSERT`, `TYPE_INSERT`, walked by `WRITTEN`) and the SQL is built from those lists; `every_column_written_exists_in_the_schema` checks them against the mariadb DDL, vendored read-only at `SRC/schema/delta-capture.mariadb.sql` (owner NODE.BareMetal `DATABASE.schema.SQL`), and `the_vendored_schema_is_the_owners` fails in the monorepo when the copy drifts. Runs in `cargo test` and so in plugin CI. Verified: 33 pass (monorepo), 33 pass in a standalone copy against `sdk-v0.5`.
