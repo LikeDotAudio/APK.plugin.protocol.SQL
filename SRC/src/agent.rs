@@ -248,7 +248,11 @@ pub const NEVER_RECORDED: [&str; 4] = [
 
 /// Where discovery presence lives: `APK.audio/Discovery/{protocol}/{deviceId}`.
 /// Protocol and device are the topic path, so the payload needs neither.
-pub const DISCOVERY_PRESENCE: &str = "APK.audio/Discovery/#";
+/// Built by the contract (`topics::discovery_wildcard`), never restated here.
+pub fn discovery_presence() -> String {
+    apkaudio_contracts::topics::discovery_wildcard(None)
+        .expect("the all-protocol discovery wildcard takes no segment and cannot fail")
+}
 
 /// The only fields of a presence document the database keeps. Online is
 /// `lastOnline > lastOffline`, so no `state` is needed; everything else a
@@ -260,7 +264,7 @@ pub const DISCOVERY_STATUS_KEYS: [&str; 3] = ["lastOnline", "lastOffline", "last
 /// An object with none of the keys stores as `{}` — never as the identity it
 /// arrived with.
 pub fn status_only(topic: &str, payload: String) -> String {
-    if !topic_matches(DISCOVERY_PRESENCE, topic) {
+    if !topic_matches(&discovery_presence(), topic) {
         return payload;
     }
     let Ok(serde_json::Value::Object(doc)) = serde_json::from_str::<serde_json::Value>(&payload) else {
@@ -422,6 +426,9 @@ pub fn run_capture_agent(
         }
 
         let wait = Duration::from_millis(cfg.batch_max_ms.min(cfg.heartbeat_ms).max(50));
+        // One tick per turn — a message or the deadline, so a silent bus still
+        // ticks and the runner's watchdog judges a stuck loop, not a quiet one.
+        apk_plugin_runner::tick();
         match rx.recv_timeout(wait) {
             Ok((topic, payload, qos, retained)) => {
                 if !cfg.ignored(&topic) {
