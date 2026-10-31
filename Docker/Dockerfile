@@ -34,7 +34,7 @@ ENV CARGO_TARGET_DIR=/src/target
 
 COPY . ./
 
-# PRIVATE SIBLING: apkaudio-mqtt (LIB.MQTT, tag mqtt-v0.2.0) is a private
+# PRIVATE SIBLING: apkaudio-mqtt (LIB.MQTT, tag mqtt-v0.3.0) is a private
 # repository; the SDK is public. The token arrives as a BuildKit SECRET, never a
 # build arg, so it is in no layer and no image history — the same
 # APK_DEPS_TOKEN plugin CI uses. Compose:
