@@ -1,0 +1,33 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into sql-capture by
+# `apk_plugin_runner::__declare_manifest!("agent.toml")` in
+# src/bin/sql-capture.rs (the hand-written main's form of
+# `main!(…, manifest = "agent.toml")`, ROAD-3472). Not read at run time: the
+# image carries the binary, not this file. Served only under the runner (no
+# `--seconds`); a bounded bench run serves nothing.
+
+[agent]
+name = "sql"
+kind = "service"
+title = "SQL timeline delta capture"
+status = "live"
+summary = "Subscribes to topic_listen on the bus and writes a row to the SQL timeline only when a topic's payload changes."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8234 — `running` until the first
+# bus message arrives on its subscription, `serving` after (a packet is one
+# PUBLISH the broker delivers to the capture, written or suppressed as an
+# unchanged republish). Broker-SqlCapture is bridge-networked, so
+# NODE.BareMetal reads the same counters off the incoming/telemetry tick.
+# APK_TELEMETRY_PORT moves it; 0 turns it off.
+port = 8234
+
+[config]
+# Every key of config.ini's [sql] that code reads: raise by apk-plugin-runner
+# (module_raise); enabled by the runner (module_enabled) and
+# CaptureConfig::from_ini; topic_listen, topic_ignore and topic_publish by
+# CaptureConfig::from_ini (src/agent.rs). A key added there and not here is
+# counted in `unread_config_keys`.
+reads = ["raise", "enabled", "topic_listen", "topic_ignore", "topic_publish"]

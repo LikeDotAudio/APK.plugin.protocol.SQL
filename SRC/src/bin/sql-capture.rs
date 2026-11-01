@@ -127,6 +127,10 @@ fn serve_under_runner(
         std::env::set_var("MQTT_PORT", port.to_string());
         std::env::set_var("APK_PLUGIN_CONFIG", ini);
     }
+    // The compiled-in agent.toml (ROAD-3472): the runner serves GET /status and
+    // GET /telemetry on 127.0.0.1:8234 — `running` until the first bus message
+    // reaches the capture, `serving` after.
+    apk_plugin_runner::__declare_manifest!("agent.toml");
     apk_plugin_runner::serve(
         apk_plugin_runner::Plugin {
             token: apkaudio_sql::self_test::MODULE,

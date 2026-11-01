@@ -411,6 +411,9 @@ pub fn run_capture_agent(
                         }
                     }
                     rumqttc::Event::Incoming(rumqttc::Packet::Publish(p)) => {
+                        // One message off the bus: this capture's packet
+                        // (ROAD-3472), written or suppressed downstream.
+                        apk_plugin_runner::loopback::packet_received();
                         // Lossy on purpose: a binary payload is still a change,
                         // and dropping it would make the timeline claim a topic
                         // held steady while it was in fact moving.
@@ -589,7 +592,8 @@ pub use apkaudio_contracts::topics::gui_sql_wildcard;
 /// Retained, because the Protocols window must show the truth when it opens
 /// rather than when the next heartbeat happens to land.
 fn retain(client: &rumqttc::Client, topic: &str, payload: String) {
-    let _ = client.publish(topic, rumqttc::QoS::AtLeastOnce, true, payload.into_bytes());
+    // Counted, never `let _ =` (ROAD-3472): a refused publish is a failure on /telemetry.
+    apk_plugin_runner::loopback::published(client.publish(topic, rumqttc::QoS::AtLeastOnce, true, payload.into_bytes()).is_ok());
 }
 
 fn publish_status(

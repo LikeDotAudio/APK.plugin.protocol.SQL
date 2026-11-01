@@ -153,6 +153,18 @@ mod tests {
     use super::*;
     use apkaudio_contracts::self_test::Verdict;
 
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists every key of config.ini's [sql] that code reads (ROAD-3472).
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, MODULE);
+        assert_eq!(manifest.telemetry_port, 8234);
+        let config = apk_plugin_runner::ini_to_json(CONFIG_INI);
+        let keys: Vec<&str> = config[MODULE].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(manifest.unread_config_keys(keys), Some(0), "a [sql] key nothing reads");
+    }
+
     /// The self test passes against the crate it is part of. If this fails,
     /// the crate is broken — which is the entire point of it existing.
     #[test]
