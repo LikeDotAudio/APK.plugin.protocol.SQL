@@ -17,7 +17,7 @@
 # ones the plugin image already ships. Keep rumqttc on the runner's 0.24.
 [package]
 name = "apkaudio-sql"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
 
 [dependencies]
