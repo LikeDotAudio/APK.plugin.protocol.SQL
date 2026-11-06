@@ -21,13 +21,13 @@ version = "2.0.0"
 edition = "2024"
 
 [dependencies]
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.2" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.3" }
 # The runner answers `outgoing/selftest_run`, publishes config.ini retained and
 # carries the last will — what the orchestrator did for this crate until it
 # stopped hosting protocols. Only `src/bin/sql-capture.rs` uses it.
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.2" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.3" }
 # The MQTT topic-filter grammar (§4.7 matcher, TopicFilter), LIB.MQTT by tag.
-apkaudio-mqtt = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MQTT", tag = "mqtt-v2.2.0" }
+apkaudio-mqtt = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.MQTT", tag = "mqtt-v2.3.0" }
 uuid = { version = "1", features = ["v7"] }
 sha2 = "0.10"
 serde_json = "1.0"
