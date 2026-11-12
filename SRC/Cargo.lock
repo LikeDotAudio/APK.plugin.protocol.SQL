@@ -26,6 +26,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 [[package]]
 name = "apk-plugin-runner"
 version = "2.0.0"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.SDK?tag=sdk-v2.5#b5928b97d3622b4fcc82204a9ecae97b8440edcd"
 dependencies = [
  "apkaudio-contracts",
  "libc",
@@ -35,7 +36,8 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-contracts"
-version = "2.4.0"
+version = "2.5.0"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.SDK?tag=sdk-v2.5#b5928b97d3622b4fcc82204a9ecae97b8440edcd"
 dependencies = [
  "regress",
  "serde",
@@ -45,7 +47,7 @@ dependencies = [
 [[package]]
 name = "apkaudio-mqtt"
 version = "2.0.0"
-source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.MQTT?tag=mqtt-v2.4.0#4b926ef0f4a58bde5e951ae3436f09131e0b4037"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.MQTT?tag=mqtt-v2.5.0#57b881d0c67131731271631ed2cb50dfcf94188a"
 dependencies = [
  "apkaudio-contracts",
  "serde_json",
