@@ -50,5 +50,13 @@ Verified (repin wave): `cargo test` in the monorepo (33) and in a standalone cop
 - **SDK repinned to `sdk-v0.7`** (1d038a4) — `SRC/Cargo.toml` and `plugin-ci.yml` both at `sdk-v0.7`, the tag that ships `docker/plugin-volumes.yml`. Verified 2026-10-31: `git archive HEAD:SRC` alone, `cargo test` against GitHub — 33 pass. The same commit had committed the monorepo lock diff (the SDK `source` lines dropped), so `--locked` failed outside the monorepo; fixed in 59950eb — `SRC/Cargo.lock` records `git+…?tag=sdk-v0.7#017faf3d` again, and `cargo check --locked --bin sql-capture` passes on a `git archive HEAD:SRC` copy (2026-10-31). `apkaudio-contracts` is in the lock twice (sdk-v0.7 direct, sdk-v0.6 through `apkaudio-mqtt` `mqtt-v0.2.0`) until LIB.MQTT releases on sdk-v0.7.
 - **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`; LIB.MQTT at `mqtt-v0.3.0` (each released on `sdk-v0.9`); `SRC/Cargo.lock` re-resolved minimally against GitHub. Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 33 pass; one `apkaudio-contracts` in the lock.
 
+## Delivered 2026-11-11 – 2026-11-12
+
+From this repository's own commits (the commit message is the record):
+
+- pin sdk-v2.4 and the providers re-released on it (ROAD-3731: contracts 2.4.0 published) (`0acf06b`)
+- ROAD-3731: error/warn prints go through apk_plugin_runner::elog! (13 lines) so they reach System/Log/<token>/<level> (`a4c542e`)
+- Cargo.lock: refresh after local build (sdk-v2.4) (`46d123c`)
+
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — on `sdk-v2.0` (contracts 2.0.0); every manifest says 2.0.0; GitHub release `v2.0.0`.
