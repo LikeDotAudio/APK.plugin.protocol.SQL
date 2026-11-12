@@ -70,7 +70,7 @@ fn main() {
     // A vendor with no writer is named, not stamped on the session as if it
     // were being fed (LOOSE-sql-config).
     if let Err(why) = cfg.writer() {
-        eprintln!("🛑 [SQL] {why} ({})", ini.display());
+        apk_plugin_runner::elog!(error, "🛑 [SQL] {why} ({})", ini.display());
         std::process::exit(1);
     }
 
@@ -79,7 +79,7 @@ fn main() {
     let database = match DatabaseConfig::from_env() {
         Ok(database) => database,
         Err(missing) => {
-            eprintln!("🛑 [SQL] not configured — missing: {}", missing.join(", "));
+            apk_plugin_runner::elog!(error, "🛑 [SQL] not configured — missing: {}", missing.join(", "));
             eprintln!("    set -a; . .env; set +a     (or pass --env .env)");
             std::process::exit(1);
         }
@@ -101,7 +101,7 @@ fn main() {
             println!("ended        {:?}", r.end_reason);
         }
         Err(e) => {
-            eprintln!("🛑 [SQL] {e}");
+            apk_plugin_runner::elog!(error, "🛑 [SQL] {e}");
             std::process::exit(1);
         }
     }
@@ -141,11 +141,12 @@ fn serve_under_runner(
             "run_capture_agent",
             Box::new(move |host: String, port: u16| {
                 match run_capture_agent(&cfg, &database, &host, port, &bus, None) {
-                    Ok(r) => eprintln!(
+                    Ok(r) => apk_plugin_runner::elog!(
+                        error,
                         "🛑 [SQL] capture ended ({:?}) after {} observed / {} written",
                         r.end_reason, r.observed, r.written
                     ),
-                    Err(e) => eprintln!("🛑 [SQL] {e}"),
+                    Err(e) => apk_plugin_runner::elog!(error, "🛑 [SQL] {e}"),
                 }
             }),
         )],
@@ -174,7 +175,7 @@ fn usage() {
 /// place to add a crate that can do more than it is being asked to.
 fn load_env_file(path: &PathBuf) {
     let Ok(text) = std::fs::read_to_string(path) else {
-        eprintln!("⚠️  [SQL] cannot read {}", path.display());
+        apk_plugin_runner::elog!(warn, "⚠️  [SQL] cannot read {}", path.display());
         return;
     };
     for line in text.lines() {

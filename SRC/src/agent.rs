@@ -121,7 +121,7 @@ impl CaptureConfig {
                         .filter(|f| match apkaudio_mqtt::TopicFilter::new(f) {
                             Ok(_) => true,
                             Err(e) => {
-                                eprintln!("🛑 [SQL] topic_ignore entry `{f}` is not an MQTT filter ({e:?}) — dropped");
+                                apk_plugin_runner::elog!(error, "🛑 [SQL] topic_ignore entry `{f}` is not an MQTT filter ({e:?}) — dropped");
                                 false
                             }
                         })
@@ -205,7 +205,7 @@ fn flush_with_retry(writer: &mut Writer, pending: &[Delta]) -> Result<u64, DbErr
         Err(e) => e,
     };
     while started.elapsed() < WRITE_RETRY_WINDOW {
-        eprintln!("⚠️  [SQL] write failed ({last_err}) — reconnecting, batch of {} held", pending.len());
+        apk_plugin_runner::elog!(warn, "⚠️  [SQL] write failed ({last_err}) — reconnecting, batch of {} held", pending.len());
         std::thread::sleep(backoff);
         backoff = (backoff * 2).min(Duration::from_secs(5));
         if let Err(e) = writer.reconnect() {
@@ -407,7 +407,7 @@ pub fn run_capture_agent(
                     rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) => {
                         match client.try_subscribe(filter.as_str(), rumqttc::QoS::AtMostOnce) {
                             Ok(()) => println!("👂 [SQL] subscribed {filter}"),
-                            Err(e) => eprintln!("⚠️  [SQL] cannot subscribe to {filter}: {e}"),
+                            Err(e) => apk_plugin_runner::elog!(warn, "⚠️  [SQL] cannot subscribe to {filter}: {e}"),
                         }
                     }
                     rumqttc::Event::Incoming(rumqttc::Packet::Publish(p)) => {
@@ -446,7 +446,7 @@ pub fn run_capture_agent(
                 println!("🌱 [SQL] seeded {} topics from bus_now — a replay is not a change", rows.len());
             }
         }
-        Err(e) => eprintln!("⚠️  [SQL] could not seed from bus_now ({e}) — a retained replay will be recorded as first sight"),
+        Err(e) => apk_plugin_runner::elog!(warn, "⚠️  [SQL] could not seed from bus_now ({e}) — a retained replay will be recorded as first sight"),
     }
     let mut pending: Vec<Delta> = Vec::with_capacity(cfg.batch_max_rows);
     let mut batch_opened = Instant::now();
@@ -505,7 +505,7 @@ pub fn run_capture_agent(
                     last_write_at = crate::mariadb::datetime6(now_us());
                 }
                 Err(e) => {
-                    eprintln!("🛑 [SQL] write failed after {WRITE_RETRY_WINDOW:?} of retries: {e}");
+                    apk_plugin_runner::elog!(error, "🛑 [SQL] write failed after {WRITE_RETRY_WINDOW:?} of retries: {e}");
                     end = EndReason::WriteFailed;
                     break;
                 }
@@ -516,7 +516,7 @@ pub fn run_capture_agent(
 
         if last_beat.elapsed() >= Duration::from_millis(cfg.heartbeat_ms) {
             if let Err(e) = writer.heartbeat() {
-                eprintln!("⚠️  [SQL] heartbeat failed: {e} — reconnecting");
+                apk_plugin_runner::elog!(warn, "⚠️  [SQL] heartbeat failed: {e} — reconnecting");
                 // The next flush would find the dead connection anyway; finding
                 // it here costs nothing and keeps the session's heartbeat true.
                 if writer.reconnect().is_ok() {
@@ -543,7 +543,7 @@ pub fn run_capture_agent(
     // which is the change most worth having.
     if !pending.is_empty() {
         if let Err(e) = writer.flush(&pending) {
-            eprintln!("🛑 [SQL] final flush failed: {e}");
+            apk_plugin_runner::elog!(error, "🛑 [SQL] final flush failed: {e}");
         }
     }
     let (observed, written) = engine.counters();
