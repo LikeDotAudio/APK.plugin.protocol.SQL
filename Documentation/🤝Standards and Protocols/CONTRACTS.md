@@ -9,9 +9,9 @@ Every contract that this code keeps. The paths are under `SRC/`.
 | Topic | Direction | Retained | Payload | Kept by |
 |---|---|---|---|---|
 | `topic_listen` (`APK.audio/#`), QoS 0 | subscribe | | every topic except the ignored | `SRC/src/agent.rs:113` |
-| `APK.audio/Gui/Sql/Status/*` | publish | yes | vendor, host, port, database, connected, session, enable | `SRC/src/agent.rs:581` |
-| `APK.audio/Gui/Sql/Capture/*` | publish | yes | observed, written, suppressed, topics held, pending, last write, recent | `SRC/src/agent.rs:586` |
-| `topic_publish` (`…/sql/pub`) | publish | yes | the counters as one JSON | `SRC/src/agent.rs:652` |
+| `APK.audio/Gui/Sql/Status/*` | publish | yes | leaves `Vendor`, `Host`, `Port`, `Database`, `Connected` (`connected`, `closed`), `SessionGuid`, `Enable` | `SRC/src/agent.rs:581` |
+| `APK.audio/Gui/Sql/Capture/*` | publish | yes | leaves `Observed`, `Written`, `Suppressed`, `TopicsHeld`, `PendingBatch`, `LastWriteAt`, `Recent` | `SRC/src/agent.rs:586` |
+| `topic_publish` (`…/sql/pub`) | publish | yes | JSON `observed`, `written`, `suppressed`, `topics_held`, `pending`, `last_write_at` | `SRC/src/agent.rs:652` |
 
 Never recorded: `SRC/src/agent.rs:269` plus `topic_ignore`.
 
@@ -34,7 +34,7 @@ See `SRC/src/bin/sql-capture.rs`.
 
 ## Configuration (`config.ini`)
 
-`[sql]`: `enabled`, `topic_listen`, `topic_ignore`, `topic_publish`. `[database]`: `vendor`, `batch_max_rows` 500, `batch_max_ms` 1000, `heartbeat_ms` 5000. The keys `[database] host`, `port` and `database` are read by nothing.
+`[sql]`: `enabled`, `topic_listen`, `topic_ignore`, `topic_publish`. `[database]`: `vendor`, `batch_max_rows` 500, `batch_max_ms` 1000, `heartbeat_ms` 5000.
 
 ## Library
 
@@ -63,9 +63,55 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Rule | Value | Kept by |
 |---|---|---|
 | Never recorded, whatever `config.ini` says | `APK.audio/Gui/Live/#`, `APK.audio/System/Protocols/+/Device/#`, `…/Protocols/+/Scan/#`, `APK.audio/System/Gui/Discovered/#`, `APK.audio/Discovery/+/+/verified`, `APK.audio/Discovery/+/+/record` | `SRC/src/agent.rs:268` |
-| Monitor mirrors, never recorded | `APK.audio/+/monitor/in` | `SRC/src/agent.rs:283` |
+| Monitor mirrors, never recorded | `APK.audio/+/monitor/in` | `SRC/src/agent.rs:285` |
 | Shipped `topic_ignore` | `APK.audio/System/Protocols/sql/#`, `APK.audio/Gui/Sql/#`, `$SYS/#`, `APK.audio/+/monitor/in`, `APK.audio/System/Gui/Discovered/#`, `APK.audio/System/Census/#` | `SRC/config.ini` |
 | Presence documents `APK.audio/Discovery/{protocol}/{deviceId}` | only `lastOnline`, `lastOffline`, `lastDiscovered` are stored | `SRC/src/agent.rs` (`status_only`) |
+
+## Capture rules
+
+| Item | Contract | Kept by |
+|---|---|---|
+| A change | a delta is written when the SHA-256 of a topic's payload differs from the last | `SRC/src/lib.rs:158` |
+| Value types | `number`, `boolean`, `json`, `text` | `SRC/src/lib.rs:74` |
+| Seeding | the engine is seeded from view `bus_now` at start | `SRC/src/agent.rs:440`, `SRC/src/mariadb.rs:589` |
+| Session | `listener` = package name, `vendor` `mariadb`, `schema_version` 1; `end_reason` `duration-elapsed`, `broker-lost`, `write-failed` | `SRC/src/mariadb.rs:66`, `:256`, `SRC/src/agent.rs:341` |
+| Type tree | `bus`, `bus/session`, `bus/topic`, `bus/delta`, `bus/value/{number,text,json,boolean}` | `SRC/src/mariadb.rs:196` |
+| Writes | batch of `batch_max_rows` or `batch_max_ms`; retry up to 60 s with reconnect | `SRC/src/agent.rs:192`, `:498` |
+| MQTT | keep-alive 20 s, packet ceiling 1 MiB, subscribe `QoS 0` | `SRC/src/agent.rs:387`, `:408` |
+| `vendor` | only `mariadb` has a writer; another value stops the program | `SRC/src/agent.rs:160`, `SRC/src/bin/sql-capture.rs:72` |
+| `--env` file | `KEY=VALUE` lines, `#` comments, optional quotes | `SRC/src/bin/sql-capture.rs:176` |
+| `-h`, `--help`; unknown argument exits 2; not configured exits 1 | | `SRC/src/bin/sql-capture.rs:56`, `:84` |
+| `APK_SQL_PORT` | default 3306 | `SRC/src/mariadb.rs:168` |
+
+## Container image
+
+`Docker/Dockerfile`: build on `rust:1.94-bookworm` with `cargo build --release --locked --bin sql-capture`; optional build secret `apk_deps_token`; runtime `debian:bookworm-slim` with `ca-certificates` and `mosquitto-clients`; `config.ini` copied to `/app/config.ini`; entry point `sql-capture`. `SRC/.dockerignore` leaves out `target/` and `.cargo/`. The repository has no compose file.
+
+Without `--config` the program reads `config.ini` from the build directory of the crate (`SRC/src/bin/sql-capture.rs:61`), not from `/app`; when the file is absent the built-in defaults apply (`SRC/src/agent.rs:71`).
+
+## Exported library API
+
+`apkaudio-sql`: modules `agent`, `mariadb`, `self_test`; `DeltaEngine`, `Delta`, `ValueType`, `split_topic`; `agent::{CaptureConfig, run_capture_agent, RunReport, EndReason, NEVER_RECORDED, MIRROR_IN, status_only}`; `mariadb::{DatabaseConfig, Writer, datetime6}`.
+
+`SRC/schema/delta-capture.mariadb.sql` states that PostgreSQL and SQL Server mirrors of it exist. They are not in this repository.
+
+## Build
+
+| Item | Contract | Kept by |
+|---|---|---|
+| CI | reusable workflow `APK.plugin.SDK/.github/workflows/plugin-ci.yml@sdk-v2.5` | `.github/workflows/ci.yml` |
+| Shared crates | `sdk-v2.5`, `mqtt-v2.5.0` | `SRC/Cargo.toml:23` |
+
+## Self-test checks
+
+Names in the report, kept by `SRC/src/self_test.rs`: `landing_spots_build`, `config_section_still_names_this_module`, `a_filter_matches_one_level_and_the_rest_separately`, `a_topic_splits_into_its_levels`. The exported entry is `self_test_json(depth_word)`.
+
+## Log lines and problem records (shared runner)
+
+| Topic | Retained | Content | Kept by (engine tree) |
+|---|---|---|---|
+| `APK.audio/System/Log/sql/{level}` | no | contract `LogLine` | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
+| `APK.audio/System/Problems/sql/{key}` | yes, cleared when the fault ends | contract `ProblemRecord` | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
 
 ## Names in the source that are not contracts
 
@@ -87,5 +133,15 @@ The source holds these names. Each one is not a contract, for the reason given.
 | `APK.audio/Discovery/trunk_sim/trunk_sim` | `SRC/src/agent.rs:721` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/trunk_sim/trunk_sim:caster_01/record` |
 | `APK.audio/Gui/Sql/Status/Vendor` | `SRC/src/agent.rs:760` | test value in unit test code: instance of pattern `APK.audio/Gui/Sql/Status/*` |
 | `APK.audio/Gui/Sql/Capture/Recent` | `SRC/src/agent.rs:761` | test value in unit test code: instance of pattern `APK.audio/Gui/Sql/Capture/*` |
+
+## Audit coverage
+
+Line-by-line contract audit. Blank lines, punctuation-only lines, comment lines, Rust `use` lines and `#[cfg(test)]` modules were filtered out before reading; their contents are not audited.
+
+Read: `Docker/Dockerfile`, `.github/workflows/ci.yml`, `SRC/.dockerignore`, `Cargo.toml`, `agent.toml`, `config.ini`, `schema/delta-capture.mariadb.sql`, `src/agent.rs`, `bin/sql-capture.rs`, `lib.rs`, `mariadb.rs`, `self_test.rs`.
+
+Not read: any other test file under `SRC/`, `README.md` and other `Documentation/` pages, lock files, pictures, `.gitignore` (SQL header comments were read only in part).
+
+The runner line references under `DISCOVERY.Engine/SRC/RUNNER/` belong to another repository. Only those lines and their neighbours were checked, not that whole source.
 
 *Part of APK.audio. MIT Licence.*
