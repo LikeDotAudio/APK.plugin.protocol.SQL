@@ -58,4 +58,13 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Disable | `enabled = false`: the process idles and reports "disabled in config" | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:434` |
 | Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8234`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
 
+## Topic filters
+
+| Rule | Value | Kept by |
+|---|---|---|
+| Never recorded, whatever `config.ini` says | `APK.audio/Gui/Live/#`, `APK.audio/System/Protocols/+/Device/#`, `…/Protocols/+/Scan/#`, `APK.audio/System/Gui/Discovered/#`, `APK.audio/Discovery/+/+/verified`, `APK.audio/Discovery/+/+/record` | `SRC/src/agent.rs:268` |
+| Monitor mirrors, never recorded | `APK.audio/+/monitor/in` | `SRC/src/agent.rs:283` |
+| Shipped `topic_ignore` | `APK.audio/System/Protocols/sql/#`, `APK.audio/Gui/Sql/#`, `$SYS/#`, `APK.audio/+/monitor/in`, `APK.audio/System/Gui/Discovered/#`, `APK.audio/System/Census/#` | `SRC/config.ini` |
+| Presence documents `APK.audio/Discovery/{protocol}/{deviceId}` | only `lastOnline`, `lastOffline`, `lastDiscovered` are stored | `SRC/src/agent.rs` (`status_only`) |
+
 *Part of APK.audio. MIT Licence.*
