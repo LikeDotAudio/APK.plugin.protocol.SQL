@@ -67,4 +67,25 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Shipped `topic_ignore` | `APK.audio/System/Protocols/sql/#`, `APK.audio/Gui/Sql/#`, `$SYS/#`, `APK.audio/+/monitor/in`, `APK.audio/System/Gui/Discovered/#`, `APK.audio/System/Census/#` | `SRC/config.ini` |
 | Presence documents `APK.audio/Discovery/{protocol}/{deviceId}` | only `lastOnline`, `lastOffline`, `lastDiscovered` are stored | `SRC/src/agent.rs` (`status_only`) |
 
+## Names in the source that are not contracts
+
+The source holds these names. Each one is not a contract, for the reason given.
+
+| Name | File and line | Why |
+|---|---|---|
+| `APK.audio/System/Protocols/ptp/offset_ns` | `SRC/src/agent.rs:662` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<token>/…` |
+| `APK.audio/Gui/Sql/Capture/Observed` | `SRC/src/agent.rs:681` | test value in unit test code: instance of pattern `APK.audio/Gui/Sql/Capture/*` |
+| `APK.audio/Gui/Live/Strip/src_hooks/Meter` | `SRC/src/agent.rs:694` | test value in unit test code: instance of pattern `APK.audio/Gui/<panel path>` |
+| `APK.audio/Gui/Live/Strip/src_hb-kick/Insert/COMPRESS` | `SRC/src/agent.rs:695` | test value in unit test code: instance of pattern `APK.audio/Gui/<panel path>` |
+| `APK.audio/Gui/Mixer/Strip/src_hooks/Fader` | `SRC/src/agent.rs:698` | test value in unit test code: instance of pattern `APK.audio/Gui/<panel path>` |
+| `APK.audio/Gui/Livestock` | `SRC/src/agent.rs:699` | test value in unit test code: instance of pattern `APK.audio/Gui/<panel path>` |
+| `APK.audio/System/Protocols/dante/Device/Metro16-DANTE2AVB/Channel/Ch16/sample_rate` | `SRC/src/agent.rs:710` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/dante/Device/{name}/Channel/{channel}/{key}` |
+| `APK.audio/System/Protocols/dnssd/Device/foo/last_online` | `SRC/src/agent.rs:711` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
+| `APK.audio/System/Protocols/visa/Scan/progress` | `SRC/src/agent.rs:712` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Scan/<leaf>` |
+| `APK.audio/System/Gui/Discovered/Audio` | `SRC/src/agent.rs:713` | test value in unit test code: instance of pattern `APK.audio/System/Gui/Discovered/<category>` |
+| `APK.audio/Discovery/dante/dante` | `SRC/src/agent.rs:716` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/dante/dante:metro16` |
+| `APK.audio/Discovery/trunk_sim/trunk_sim` | `SRC/src/agent.rs:721` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/trunk_sim/trunk_sim:caster_01/record` |
+| `APK.audio/Gui/Sql/Status/Vendor` | `SRC/src/agent.rs:760` | test value in unit test code: instance of pattern `APK.audio/Gui/Sql/Status/*` |
+| `APK.audio/Gui/Sql/Capture/Recent` | `SRC/src/agent.rs:761` | test value in unit test code: instance of pattern `APK.audio/Gui/Sql/Capture/*` |
+
 *Part of APK.audio. MIT Licence.*
