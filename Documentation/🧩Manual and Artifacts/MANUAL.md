@@ -14,7 +14,7 @@ This plugin records when the value of an MQTT topic changes. It writes one row f
 - The database must have the delta-capture schema.
 - Set `APK_SQL_HOST`, `APK_SQL_PORT`, `APK_SQL_DATABASE`, `APK_SQL_USER` and `APK_SQL_PASSWORD`.
 
-CAUTION: Put the database password in the environment only. `config.ini` is published on the bus.
+CAUTION: Put the database password in the environment only. The plugin publishes `config.ini` on the bus.
 
 ## Start the plugin
 
