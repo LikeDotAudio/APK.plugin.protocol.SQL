@@ -16,6 +16,7 @@ The rules `sql-capture` keeps, each with the code that keeps it. Ecosystem rules
 | **Declare a key only where a named function loads it.** | `CaptureConfig::from_ini` (`SRC/src/agent.rs:66`) beside each key in `SRC/config.ini` |
 | **One container writes the timeline.** This repo owns the image recipe (`Docker/Dockerfile`) but no compose; the only container is `Broker-SqlCapture` in the broker stack. | `Docker/Dockerfile`; `PODS/POD.databus/DATABUS.Broker.MQTT/Docker/docker-compose.yml` service `sql-capture` |
 | **The broker's capture builds without the plugins.** This crate is its own Cargo workspace and lockfile, so building it needs only the contracts and the runner; a plugin edit never touches the broker image. | `[workspace]` and `SRC/Cargo.lock` (SDK tag, git-sourced); `Docker/Dockerfile` with context `SRC/` (PLAN-3406.01, audit 2026-10-30) |
+| **The schema is someone else's; the columns are checked.** NODE.BareMetal owns the DDL; this writer vendors a read-only copy and `cargo test` fails when a written column is not in it. | `SRC/schema/`, `mariadb::WRITTEN`, tests in `src/mariadb.rs`. A column change shows only after the copy is refreshed; the parity test forces that in the monorepo. |
 
 ## Where the code breaks a rule
 
@@ -23,4 +24,3 @@ The rules `sql-capture` keeps, each with the code that keeps it. Ecosystem rules
   exception to "declare a key only where it is loaded". The file says so beside them.
 - `CaptureConfig::from_ini` (`SRC/src/agent.rs:66`) returns the defaults when the file cannot be read,
   rather than naming the missing file.
-| **The schema is someone else's; the columns are checked.** NODE.BareMetal owns the DDL; this writer vendors a read-only copy and `cargo test` fails when a written column is not in it. | `SRC/schema/`, `mariadb::WRITTEN`, tests in `src/mariadb.rs` | a column change is caught only after the copy is refreshed (the parity test forces that in the monorepo) |

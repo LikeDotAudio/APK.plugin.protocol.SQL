@@ -1,0 +1,61 @@
+# PLUGIN.SQL contracts
+
+← [Standards and Protocols](INDEX.md) · [Wiki home](../README.md) · [Repo README](../../README.md)
+
+Every contract that this code keeps. The paths are under `SRC/`.
+
+## MQTT
+
+| Topic | Direction | Retained | Payload | Kept by |
+|---|---|---|---|---|
+| `topic_listen` (`APK.audio/#`), QoS 0 | subscribe | | every topic except the ignored | `SRC/src/agent.rs:113` |
+| `APK.audio/Gui/Sql/Status/*` | publish | yes | vendor, host, port, database, connected, session, enable | `SRC/src/agent.rs:581` |
+| `APK.audio/Gui/Sql/Capture/*` | publish | yes | observed, written, suppressed, topics held, pending, last write, recent | `SRC/src/agent.rs:586` |
+| `topic_publish` (`…/sql/pub`) | publish | yes | the counters as one JSON | `SRC/src/agent.rs:652` |
+
+Never recorded: `SRC/src/agent.rs:269` plus `topic_ignore`.
+
+## Database (MariaDB)
+
+Tables `bus_type`, `bus_identity`, `bus_session`, `bus_topic`, `bus_delta`; views `bus_now`, `bus_coverage` (`SRC/schema/delta-capture.mariadb.sql`). The DDL belongs to NODE.BareMetal; this file is a copy that a test checks. Every key is a UUIDv7 that the listener makes.
+
+## Environment and command line
+
+| Name | Meaning |
+|---|---|
+| `APK_SQL_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` | database (`SRC/src/mariadb.rs:150`) |
+| `--env PATH` | load `APK_SQL_*` from a file |
+| `--config PATH` | `config.ini` |
+| `--host`, `--port` | broker |
+| `--seconds N` | bounded run without the runner |
+| `--bus NAME` | label on every row |
+
+See `SRC/src/bin/sql-capture.rs`.
+
+## Configuration (`config.ini`)
+
+`[sql]`: `enabled`, `topic_listen`, `topic_ignore`, `topic_publish`. `[database]`: `vendor`, `batch_max_rows` 500, `batch_max_ms` 1000, `heartbeat_ms` 5000. The keys `[database] host`, `port` and `database` are read by nothing.
+
+## Library
+
+`apkaudio-sql` exports the pure `DeltaEngine` (`SRC/src/lib.rs:137`).
+
+## Shared runner contracts
+
+The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). The runner keeps these contracts for this module. The file paths are those of the monorepo engine tree.
+
+| Contract | Value | Kept by |
+|---|---|---|
+| Broker | `MQTT_HOST`, `MQTT_PORT`, `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:338`, `DISCOVERY.Engine/SRC/RUNNER/src/session.rs:27` |
+| Config, retained | `APK.audio/System/Protocols/sql/config` (`config.ini` as JSON), `/status` = `online`, `/host` on a broker that the bench owns | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:181` |
+| Last will, retained | `APK.audio/System/Protocols/sql/incoming/state` = `unavailable` | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:36` |
+| Tick | `APK.audio/System/Protocols/sql/incoming/telemetry` with `uptime_s`, `pid`, `last_tick_age_s` | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:68` |
+| API description, retained | `APK.audio/System/Protocols/sql/incoming/api`; `APK.audio/System/Protocols/sql/outgoing/api_get` asks for it again | `DISCOVERY.Engine/SRC/RUNNER/src/api.rs:5` |
+| Self test | `APK.audio/System/Protocols/sql/outgoing/selftest` and `/outgoing/selftest_run`; the result comes back in `incoming/` | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:337` |
+| Config override | `APK_PLUGIN_CONFIG` = a `config.ini` file that replaces the compiled-in one | `DISCOVERY.Engine/SRC/RUNNER/src/group.rs:34` |
+| Watchdog and stop | `APK_PLUGIN_STALL_SECS` (default 120), `APK_PLUGIN_DRAIN_SECS` (default 8), `APK_POD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:370` |
+| Command line | no argument runs the agent; `--help` and `--version` print and exit | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:365` |
+| Disable | `enabled = false`: the process idles and reports "disabled in config" | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:434` |
+| Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8234`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
+
+*Part of APK.audio. MIT Licence.*
